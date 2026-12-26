@@ -1,6 +1,8 @@
-# Contributing
+# Building and changing Rusty Player
 
-## Build and test
+## How to build it
+
+You need [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools. Rustup asks if you want to install those.
 
 ```powershell
 cd app
@@ -8,52 +10,47 @@ cargo test --release
 cargo build --release
 ```
 
-The program is `app/target/release/rusty-player.exe`. The first build takes 6 to 10 minutes on a Ryzen 5 5600X.
+The app ends up in `app/target/release/rusty-player.exe`. The first build takes a while, around 6 to 10 minutes.
 
-- You need [Rust](https://rustup.rs), and on Windows the Visual Studio C++ Build Tools, which rustup offers to install.
-- The Rust version is pinned in `app/rust-toolchain.toml`; rustup installs it on the first build.
-- Only Windows is built and tested. The macOS code that came with Rustify is still here, but nobody has tried it lately.
-- `librespot-core` 0.8.0 needs `vergen` 9.0.6. If an update breaks its build: `cargo update -p vergen --precise 9.0.6`.
+* Rustup gets the right Rust version by itself, it's set in `app/rust-toolchain.toml`
+* Only Windows is tested. The Mac code from Rustify is still in there, but nobody has tried it in a while
+* If `librespot-core` stops building after you update packages, run `cargo update -p vergen --precise 9.0.6`
 
 ## Before you run it
 
-- Use your own Spotify developer app. `RUSTIFY_CLIENT_ID` overrides the Client ID saved in the app. Never commit a Client Secret or a token.
-- Spotify blocks a developer app for hours after too many Web API calls. For UI work run with `RUSTIFY_OFFLINE=1`
-  (no Web API calls; cached data and playback still work). Every online launch costs a few calls.
-- To see first-run setup or test it, set `RUSTIFY_DATA_ROOT` to an empty folder: settings, cache, player, player key and
-  stored sign-ins then stay out of your real ones.
-- Closing the app also closes the Soloist it started (a Job Object on Windows, a small shell watcher on macOS).
+* Use your own Spotify developer app, and never commit a Client Secret or a token
+* If you call Spotify too much it blocks your developer app for hours. Set `RUSTIFY_OFFLINE=1` when you only work on the looks. Playing music still works
+* Set `RUSTIFY_DATA_ROOT` to an empty folder to test the first setup. Your real settings and logins aren't touched then
+* `RUSTIFY_CLIENT_ID` uses another Client ID than the one saved in the app
 
-## Code rules
+## How the code is written
 
-- Working first, then good, then fast, then clean.
-- No repeated code: one shared helper, style token or component, used everywhere. Search before you write one.
-- Comments only in config files; elsewhere names do the explaining. A comment says what code does now, never its
-  history.
-- No filler code, no wrapper that adds nothing, no check for a case that cannot happen.
-- Non-trivial logic comes with a small test (`cargo test`). Write the failing test first.
-- Night Sky look: the painted sky shows through panels made with `theme::liquid` and `theme::floating`. Use the helpers in
-  `theme.rs` for colour, glow and shadow. Long names end in an ellipsis; `window_tests.rs` checks that nothing sticks out.
-- Actions answer at once: change the UI first, let the server confirm or put it back with the reason.
-- Motion uses transforms and springs; selection travels to the new item.
+* Make it work first, then make it good, then fast, then clean
+* Don't write the same thing twice. Check if there's already a helper for it
+* Only comment what the code can't say itself
+* Don't add code for things that can't happen
+* If the logic isn't super simple, add a small test for it
+* Use the helpers in `theme.rs` for colours, glow and shadows, so everything looks the same
+* Buttons react right away. Change the screen first and put it back if Spotify says no
+* Long names end in `...` and nothing sticks out of its box. `window_tests.rs` checks that
 
-## Release
+## How to release a new version
 
-1. Raise `version` in `app/Cargo.toml`, run `cargo check`, and write `docs/release-notes.md`.
-2. Commit to `main`, then push a tag with the same number:
+1. Raise `version` in `app/Cargo.toml` and run `cargo check`
+2. Write what's new in `docs/release-notes.md`
+3. Try the app on your own PC, because everyone gets the update
+4. Commit it and push a tag with the same number:
 
    ```powershell
-   git tag v1.2.0
-   git push origin main v1.2.0
+   git tag v1.2.1
+   git push origin main v1.2.1
    ```
 
-3. GitHub tests, builds and publishes it. Every copy of the app offers it at its next check, so try it on your own PC
-   before you push the tag.
+GitHub tests it, builds it and puts it on the releases page. The app only takes an update if the version is higher, the file is called `Rusty-Player.exe` and its SHA-256 matches the one on GitHub.
 
-The app only takes an update whose tag is a higher version, whose file is called `Rusty-Player.exe`, and whose SHA-256
-matches the one GitHub gives for it. Keep new settings in `Prefs` optional: `keep_known` drops only what it cannot read.
+When you add a new setting to `Prefs`, give it a default. That way people keep their old settings when they update.
 
-To build the same file on your own PC, run this from the repository root:
+You can build the same file yourself with this:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File packaging\share.ps1
@@ -61,27 +58,25 @@ powershell -ExecutionPolicy Bypass -File packaging\share.ps1
 
 ## Commits
 
-- Short subject in the imperative ("Read the Client ID from RUSTIFY_CLIENT_ID"), body says why and what was checked,
-  plainly what was not.
-- Anonymise any captured Spotify JSON (names, ids, pictures) before committing it as a fixture.
-- `soloist/` (Spotify's binary) and `target/` are never committed.
+* Keep the title short, and say in the text what you tested and what you didn't
+* If you save an answer from Spotify for a test, take out the names, ids and pictures first
+* Don't commit `soloist/` or `target/`
 
 ## Where things are
 
-| Area | Files |
+| What | Where |
 |---|---|
-| Window, panels, pages | `app/src/ui/` (`shell.rs`, `side.rs`, `pages.rs`, `search.rs`, `library.rs`, `player_bar.rs`, `settings.rs`) |
-| Colours, sky and motion | `app/src/ui/theme.rs`, `sky.rs`, `motion.rs` |
-| Global keybinds | `app/src/keybinds.rs`, `app/src/ui/keybinds.rs` |
+| Windows, pages and panels | `app/src/ui/` |
+| Colours, backgrounds and animations | `theme.rs`, `sky.rs` and `motion.rs` in `app/src/ui/` |
+| Settings | `app/src/store.rs`, `app/src/ui/settings.rs` |
+| Keybinds | `app/src/keybinds.rs`, `app/src/ui/keybinds.rs` |
 | Equalizer | `app/src/effects/`, `app/src/ui/equalizer.rs` |
 | Lyrics | `app/src/lyrics.rs`, `app/src/ui/lyrics.rs` |
-| Backend thread, requests and messages | `app/src/backend.rs` |
-| Web API | `app/src/web_api/` |
-| Soloist player | `app/src/player/` |
-| Held queue (reorderable) | `app/src/queue.rs` |
-| Disk cache | `app/src/cache.rs` |
-| Jam and similar songs | `app/src/jam/` |
-| First-run setup and its commands | `app/src/setup.rs`, `app/src/ui/setup.rs` |
+| Everything that talks to Spotify | `app/src/backend.rs`, `app/src/web_api/` |
+| The player | `app/src/player/` |
+| Queue and cache | `app/src/queue.rs`, `app/src/cache.rs` |
+| Jams and similar songs | `app/src/jam/` |
+| First setup | `app/src/setup.rs`, `app/src/ui/setup.rs` |
 | Updates | `app/src/update.rs`, `app/src/ui/update.rs` |
 | The file people download | `packaging/share.ps1`, `.github/workflows/build.yml` |
-| Speed and memory check | `tools/measure.ps1` |
+| Speed test | `tools/measure.ps1` |

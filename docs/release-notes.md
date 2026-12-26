@@ -1,15 +1,15 @@
-**New in 1.2.0**
+## What's new in 1.2.0
 
-- **New name:** the app is now called Rusty Player. Settings and sign-ins from Rusty Spotify come along by themselves.
-- **Updates:** the app looks for a new version when it starts. A download button then shows at the top right. One click
-  downloads the new version and restarts the app.
-- **Update automatically** in **Settings > General** does it without a click. It is off until you turn it on.
-- An update never touches your settings.
-- **Animated backgrounds** have more life: stars twinkle, the aurora waves, and the gradient has a third colour. The aurora
-  has no stars any more, and the mountains are gone.
-- Fixed: missing icons in Settings, playlists and menus, the page scrolling along with the font list, and the cut-off glow
-  in the mini player.
+* The app is now called Rusty Player. If you had Rusty Spotify, your settings and logins come with you
+* Updates. The app checks for a new version when you open it, and if there is one you get a download button at the top right
+* You can turn on automatic updates in **Settings > General**. They're off by default
+* Your settings and logins stay when you update
+* Animated backgrounds have a bit more going on. The aurora doesn't have stars anymore and the mountains are gone
+* The other popup settings only show when the song popup is on
+* Fixed some missing icons, the page scrolling when you scroll the font list, and the cut off glow in the mini player
 
-**Install:** download `Rusty-Player.exe` below, put it in a folder of its own and open it. You need Windows 10 or 11 and
-Spotify Premium. The file is not signed, so Windows may warn you the first time: click **More info**, then
-**Run anyway**.
+## How to install
+
+Download `Rusty-Player.exe` below, put it in its own folder and open it. Windows might warn you because the file isn't signed. Click **More info** and then **Run anyway**.
+
+You need Windows 10 or 11 and Spotify Premium.
