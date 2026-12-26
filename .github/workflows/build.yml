@@ -1,0 +1,39 @@
+# Tests every push. A tag such as v1.2.0 also builds the app and publishes it, and every copy of the app then finds it.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        working-directory: app
+        run: cargo test --locked
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: test
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag is the version
+        shell: bash
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" app/Cargo.toml
+      - name: Build
+        run: ./packaging/share.ps1
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/Rusty-Player.exe --verify-tag --title "Rusty Player ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
