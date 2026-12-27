@@ -18,14 +18,20 @@ pub struct Prefs {
     pub auto_update: bool,
     pub close_to_tray: bool,
     pub notify_track_change: bool,
-    pub open_side_on_play: bool,
     pub autoplay_off: bool,
     pub radio_asked: bool,
     pub hide_shortcuts: bool,
     pub zoom_pct: u16,
     pub cache_mb: u32,
+    /// The sleep timer's own time, 0 until one was picked.
+    pub sleep_minutes: u16,
+    pub full_screen: bool,
+    pub keep_lit: bool,
+    pub save_battery: bool,
+    pub mix_sound: bool,
+    pub find_music: bool,
     pub client_id: Option<String>,
-    pub added_user: bool,
+    pub without_spotify: bool,
     pub connect_left: bool,
     #[serde(deserialize_with = "same_bands")]
     pub eq: [f32; BANDS.len()],
@@ -186,7 +192,7 @@ mod tests {
     fn old_prefs_without_settings_fields_get_defaults() {
         let old: Prefs = serde_json::from_str(r#"{"recent_searches":["a"],"pins":[],"lib_grid":true}"#).unwrap();
         assert!(old.lib_grid && !old.start_with_windows && !old.close_to_tray);
-        assert!(!old.notify_track_change && !old.open_side_on_play);
+        assert!(!old.notify_track_change);
         assert_eq!((old.zoom(), old.cache_mb), (100, 0));
         let with_dj: Prefs = serde_json::from_str(r#"{"dj":true,"dj_labels":"Both","dj_keys":{"play":"a"},"pins":["x"]}"#).unwrap();
         assert_eq!(with_dj, Prefs { pins: vec!["x".into()], ..Default::default() });

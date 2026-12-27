@@ -86,6 +86,7 @@ pub struct Rack {
     eq: [(Bell, Glide); BANDS.len()],
     limit: f32,
     bars: [(Band, f32); BARS],
+    pub draws: bool,
 }
 
 fn bar_hz(i: usize) -> f32 {
@@ -98,6 +99,7 @@ impl Rack {
             eq: std::array::from_fn(|_| (Bell::default(), Glide::new(0., 30.))),
             limit: 1.,
             bars: std::array::from_fn(|i| (Band::new(bar_hz(i), 6.), 0.)),
+            draws: true,
         }
     }
 
@@ -131,6 +133,9 @@ impl Rack {
             self.limit = 1.;
         }
         let y = x.map(|v| if v.is_finite() { (v * self.limit).clamp(-1., 1.) } else { 0. });
+        if !self.draws {
+            return y;
+        }
         let mono = (y[0] + y[1]) / 2.;
         for (filter, level) in &mut self.bars {
             let band = filter.level(mono);

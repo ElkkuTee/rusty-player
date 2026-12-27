@@ -13,6 +13,9 @@ const QUIET: Duration = Duration::from_millis(1500);
 const SONG_OVER_MS: f64 = 700.;
 const NEAR_END_MS: f64 = 3000.;
 const ROW_H: f32 = 38.;
+const OWN_LEAST: u16 = 5;
+const OWN_MOST: u16 = 12 * 60;
+const OWN_FIRST: u16 = 120;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Until {
@@ -44,7 +47,32 @@ fn left_text(left: Duration) -> String {
     if secs <= 60 { "1 min".to_owned() } else { format!("{} min", secs.div_ceil(60)) }
 }
 
+/// One step to a longer or shorter time. Long times change in bigger steps.
+fn step(minutes: u16, longer: bool) -> u16 {
+    let by = match if longer { minutes } else { minutes - 1 } {
+        ..60 => 5,
+        60..180 => 15,
+        _ => 30,
+    };
+    if longer { minutes + by } else { minutes - by }.clamp(OWN_LEAST, OWN_MOST)
+}
+
+fn time_text(minutes: u16) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
 impl Model {
+    fn own_sleep(&self) -> u16 {
+        match self.prefs.sleep_minutes {
+            0 => OWN_FIRST,
+            m => m.clamp(OWN_LEAST, OWN_MOST),
+        }
+    }
+
     fn sleep(&mut self, until: Until, cx: &mut Context<Self>) {
         self.stay_awake();
         let ticking = cx.spawn(async move |this, cx| {
@@ -177,6 +205,37 @@ impl PlayerBar {
             .into_any_element()
     }
 
+    /// A time of your own: the buttons change it, and a click on it starts the timer.
+    fn own_time_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let minutes = self.model.read(cx).own_sleep();
+        let change = |id: &'static str, sign: &'static str, longer: bool, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .size(px(30.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .bg(theme::key())
+                .hover(|s| s.bg(theme::track()))
+                .child(icon(sign, 14., theme::text()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.model.update(cx, |m, cx| {
+                        m.prefs.sleep_minutes = step(m.own_sleep(), longer);
+                        m.prefs.save();
+                        cx.notify();
+                    });
+                    cx.notify();
+                }))
+        };
+        let (less, more) = (change("sleep-less", "minus", false, cx), change("sleep-more", "plus", true, cx));
+        let start = self.sleep_row(20, time_text(minutes), cx, move |m, cx| m.sleep_in(Duration::from_secs(u64::from(minutes) * 60), cx));
+        div().flex().items_center().gap(px(4.)).pr(px(6.)).child(div().debug_selector(|| "sleep-own".into()).flex_1().min_w_0().child(start)).child(less).child(more).into_any_element()
+    }
+
     pub(super) fn sleep_button(&mut self, roomy: bool, cx: &mut Context<Self>) -> gpui::Div {
         let left = self.model.read(cx).sleep_left(cx.background_executor().now());
         let on = left.is_some();
@@ -206,6 +265,7 @@ impl PlayerBar {
             }));
         let card = self.sleep_open.then(|| {
             let mut rows: Vec<AnyElement> = MINUTES.iter().enumerate().map(|(i, &m)| self.sleep_row(i, format!("{m} minutes"), cx, move |model, cx| model.sleep_in(Duration::from_secs(m * 60), cx))).collect();
+            rows.push(self.own_time_row(cx));
             rows.push(self.sleep_row(10, "End of this song".into(), cx, |m, cx| m.sleep_after_song(cx)));
             if on {
                 rows.push(self.sleep_row(11, "Turn off".into(), cx, |m, _| m.stay_awake()));
@@ -213,7 +273,7 @@ impl PlayerBar {
             let card = theme::floating(div(), 20.)
                 .debug_selector(|| "sleep-card".into())
                 .occlude()
-                .w(px(196.))
+                .w(px(208.))
                 .p(px(8.))
                 .flex()
                 .flex_col()
@@ -224,7 +284,7 @@ impl PlayerBar {
                     this.model.update(cx, |m, _| m.dismiss_at(e.position));
                     cx.notify();
                 }));
-            deferred(div().absolute().bottom(px(52.)).right(px(-70.)).child(super::menu::reveal(card, "sleep-in", 8.))).with_priority(1)
+            deferred(div().absolute().bottom(px(52.)).right(px(if super::room::phone() { 0. } else { -70. })).child(super::menu::reveal(card, "sleep-in", 8.))).with_priority(1)
         });
         div().relative().flex_none().child(button).children(card)
     }
@@ -239,6 +299,17 @@ mod tests {
         let steps: Vec<u8> = (0..=20).rev().step_by(5).map(|s| faded(60, Duration::from_secs(s))).collect();
         assert_eq!(steps, [60, 45, 30, 15, 0]);
         assert_eq!(faded(60, Duration::from_secs(90)), 60);
+    }
+
+    #[test]
+    fn your_own_time_goes_up_and_down_the_same_steps() {
+        let up: Vec<u16> = std::iter::successors(Some(45), |&m| (m < 270).then(|| step(m, true))).collect();
+        assert_eq!(up, [45, 50, 55, 60, 75, 90, 105, 120, 135, 150, 165, 180, 210, 240, 270]);
+        let mut down: Vec<u16> = std::iter::successors(Some(270), |&m| (m > 45).then(|| step(m, false))).collect();
+        down.reverse();
+        assert_eq!(up, down);
+        assert_eq!((step(OWN_LEAST, false), step(OWN_MOST, true)), (OWN_LEAST, OWN_MOST));
+        assert_eq!([5, 60, 75].map(time_text), ["5 min", "1 h", "1 h 15 min"]);
     }
 
     #[test]

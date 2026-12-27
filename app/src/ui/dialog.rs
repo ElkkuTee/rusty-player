@@ -139,6 +139,7 @@ impl Shell {
             .id("dialog")
             .key_context("Dialog")
             .w(px(if matches!(dialog, Dialog::Keys) { 720. } else { 440. }))
+            .max_w(super::zoom::px(super::zoom::unpx(window.viewport_size().width) - 24.))
             .p(px(24.))
             .rounded(px(20.))
             .bg(theme::card())

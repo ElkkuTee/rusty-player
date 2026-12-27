@@ -300,6 +300,11 @@ pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     Rgba { r: part(a.r, b.r), g: part(a.g, b.g), b: part(a.b, b.b), a: part(a.a, b.a) }
 }
 
+/// The colour that `top` makes on `under`, without anything shining through.
+pub fn over(top: Rgba, under: Rgba) -> Rgba {
+    Rgba { a: 1., ..mix(under, Rgba { a: 1., ..top }, top.a) }
+}
+
 pub fn glow(colour: Rgba, strength: f32, blur: f32) -> BoxShadow {
     BoxShadow::new(px(0.), px(0.), colour.opacity(strength).into()).blur_radius(px(blur))
 }
@@ -319,7 +324,16 @@ pub fn liquid<E: Styled>(el: E, radius: f32) -> E {
 }
 
 pub fn floating<E: Styled>(el: E, radius: f32) -> E {
+    // On a small screen a card always lies over text, which would shine through.
+    if crate::mobile() {
+        return docked(el, radius);
+    }
     sheet(el, radius, float_top(), float_low(), track()).shadow(vec![drop_shadow(0.42, 22., 56.), rim(0.24)])
+}
+
+/// Like `floating`, for bars that lists scroll under all the time.
+pub fn docked<E: Styled>(el: E, radius: f32) -> E {
+    sheet(el, radius, over(float_top(), base()), over(float_low(), base()), track()).shadow(vec![drop_shadow(0.42, 22., 56.), rim(0.24)])
 }
 
 pub fn lilac() -> gpui::Background {
@@ -334,14 +348,12 @@ pub fn rim(strength: f32) -> BoxShadow {
 pub const USUAL_FONT: &str = "Segoe UI";
 #[cfg(target_os = "macos")]
 pub const USUAL_FONT: &str = ".SystemUIFont";
+#[cfg(target_os = "android")]
+pub const USUAL_FONT: &str = "Roboto";
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn over(top: Rgba, under: Rgba) -> Rgba {
-        Rgba { a: 1., ..mix(under, Rgba { a: 1., ..top }, top.a) }
-    }
 
     fn everything() -> Vec<(String, Palette)> {
         let covers = [0x8c1f1f, 0x8c6a10, 0x2b8c1f, 0x1f8c8a, 0x1f2f8c, 0x7a1f8c, 0x8c8c8c, 0x333333, 0x1400b0, 0x8c8a10];

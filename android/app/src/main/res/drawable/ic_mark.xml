@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark from app/assets/app.svg, sized for Android's round and square icon masks. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.9" android:scaleY="0.9" android:translateX="9" android:translateY="9">
+        <path android:pathData="M30,25V75" android:strokeColor="#9DB2FF" android:strokeWidth="13" android:strokeLineCap="round" />
+        <path android:pathData="M52,65L70,75" android:strokeColor="#9DB2FF" android:strokeWidth="13" android:strokeLineCap="round" />
+        <path android:pathData="M50,26V49L71,37.5z" android:fillColor="#F2E3A9" android:strokeColor="#F2E3A9" android:strokeWidth="12" android:strokeLineJoin="round" />
+    </group>
+</vector>

@@ -1,4 +1,4 @@
-# Tests every push. A tag such as v1.2.0 also builds the app and publishes it, and every copy of the app then finds it.
+# Tests every push. A tag such as v1.2.0 also builds the app for Windows and Android and publishes both on one page, and every copy of the app then finds it.
 name: Build
 
 on:
@@ -19,12 +19,10 @@ jobs:
         working-directory: app
         run: cargo test --locked
 
-  release:
+  windows:
     if: github.ref_type == 'tag'
     needs: test
     runs-on: windows-2025
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v7
       - name: Check that the tag is the version
@@ -32,8 +30,55 @@ jobs:
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" app/Cargo.toml
       - name: Build
         run: ./packaging/share.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/Rusty-Player.exe
+          if-no-files-found: error
+
+  # Every push checks that the Android code compiles. Only a tag needs the signing key.
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get the Android tools
+        working-directory: app
+        run: |
+          rustup target add aarch64-linux-android
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+      - name: Check
+        if: github.ref_type != 'tag'
+        run: bash packaging/android.sh --check
+      - name: Build
+        if: github.ref_type == 'tag'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEYSTORE: ${{ runner.temp }}/rusty-player.jks
+        run: |
+          [ -n "$KEYSTORE" ] || { echo "::error::Add the ANDROID_KEYSTORE secret first, see CONTRIBUTING.md"; exit 1; }
+          echo "$KEYSTORE" | base64 --decode > "$ANDROID_KEYSTORE"
+          bash packaging/android.sh --release
+          rm "$ANDROID_KEYSTORE"
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: android
+          path: dist/Rusty-Player.apk
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Publish
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/Rusty-Player.exe --verify-tag --title "Rusty Player ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
+        run: gh release create "$GITHUB_REF_NAME" dist/Rusty-Player.exe dist/Rusty-Player.apk --verify-tag --title "Rusty Player ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md

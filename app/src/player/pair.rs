@@ -169,6 +169,6 @@ mod tests {
     async fn signs_the_running_player_in() {
         let pid = std::env::var("RUSTY_PLAYER_PAIR_PID").unwrap().parse().unwrap();
         let account = crate::jam::auth::saved().unwrap();
-        pair(&reqwest::Client::new(), pid, &account).await.unwrap();
+        pair(&crate::http::client(), pid, &account).await.unwrap();
     }
 }

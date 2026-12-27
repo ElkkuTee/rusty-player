@@ -60,11 +60,11 @@ impl Model {
     }
 
     pub(super) fn player_ready(&self) -> bool {
-        self.remote.is_some() || self.playback.health == Health::Running && self.playback.logged_in == Some(true)
+        self.plays_elsewhere() || self.playback.health == Health::Running && self.playback.logged_in == Some(true)
     }
 
     pub(super) fn needs_setup(&self) -> bool {
-        self.remote.is_none() && matches!(self.playback.health, Health::NotInstalled | Health::Expired | Health::NoKey)
+        !self.plays_elsewhere() && matches!(self.playback.health, Health::NotInstalled | Health::Expired | Health::NoKey)
     }
 
     pub(super) fn order(&mut self, context: Option<String>, mut uris: Vec<String>, track: String) {
@@ -74,7 +74,7 @@ impl Model {
             uris = list_around(&page.tracks, &track, self.playback.shuffle);
         }
         self.orders += 1;
-        let order = Order { id: self.orders, context, uris, track, here: self.remote.is_none() };
+        let order = Order { id: self.orders, context, uris, track, here: self.remote.as_ref().is_none_or(|r| crate::MOBILE && self.playback.is_this_device(&r.device)) };
         self.skipping = None;
         self.starting = (order.here && !order.track.is_empty()).then(|| Starting {
             name: self.known_track(&order.track).map(|t| t.name),
@@ -94,6 +94,9 @@ impl Model {
     pub(super) fn started(&mut self, id: u64) {
         if let Some(s) = self.starting.as_mut().filter(|s| s.order.id == id) {
             s.accepted = Some(Instant::now());
+        }
+        if crate::MOBILE {
+            self.request(Request::LookRemote);
         }
         self.see_start();
     }
@@ -132,10 +135,10 @@ impl Model {
     }
 
     pub(super) fn skip(&mut self, times: usize) {
-        if times == 0 || self.playback.other_account && self.remote.is_none() {
+        if times == 0 || self.playback.other_account && self.remote.is_none() && !self.plays_files() {
             return;
         }
-        if self.remote.is_none() {
+        if !self.plays_elsewhere() && !self.plays_files() {
             self.skipping = Some(Skipping { from: self.playback.uri().map(str::to_owned), asked: Instant::now(), looked: false });
         }
         self.send(std::iter::repeat_n(Command::SkipNext, times));
@@ -200,13 +203,16 @@ impl Model {
 
     pub fn toggle_play(&mut self) {
         self.forget_start();
+        if self.resume_file() {
+            return;
+        }
         let playing = !self.playback.playing();
         let active = self.playback.is_active;
-        if self.remote.is_some() {
+        if self.plays_elsewhere() {
             self.playback.is_active = true;
         }
         let cmds = self.playback.set_playing(playing, now_ms());
-        if self.remote.is_some() {
+        if self.plays_elsewhere() {
             self.playback.is_active = active;
         }
         self.send(cmds);

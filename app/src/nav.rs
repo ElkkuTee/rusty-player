@@ -6,6 +6,8 @@ pub enum Route {
     Album(String),
     Artist(String),
     Show(String),
+    /// The person's own music: all of it, or one album or artist.
+    Files(String),
     Search(String),
     Settings,
     Profile,
@@ -14,6 +16,9 @@ pub enum Route {
 
 impl Route {
     pub fn from_uri(uri: &str) -> Option<Route> {
+        if ["file:all", "file:album:", "file:artist:"].iter().any(|page| uri.starts_with(page)) {
+            return Some(Route::Files(uri.to_owned()));
+        }
         let mut parts = uri.split(':');
         if parts.next()? != "spotify" {
             return None;

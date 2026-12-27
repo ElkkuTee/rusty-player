@@ -1,6 +1,8 @@
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::files::player::Order;
+use crate::jam::auth::Plan;
 use crate::nav::{Route, id_of};
 use crate::player::soloist::{self, Control, Update};
 use crate::player::Command;
@@ -9,7 +11,7 @@ use crate::web_api::WebApi;
 use crate::web_api::player::{Device, Remote};
 use crate::web_api::library::{Emptiness, Home, Library, Me, PageData, PlaylistChanges, Profile, SearchResults};
 
-const NOT_ON_THE_LIST: &str = "Spotify says this account is not on your app's user list.";
+const NOT_ON_THE_LIST: &str = "Use the Spotify account that made the app, or add this one under User Management in the dashboard.";
 const PUT_BACK_AFTER: [std::time::Duration; 3] = [std::time::Duration::ZERO, std::time::Duration::from_secs(1), std::time::Duration::from_secs(4)];
 const REMOTE_POLL_SECS: u64 = 3;
 const IDLE_POLL_SECS: u64 = 30;
@@ -21,6 +23,10 @@ pub enum Request {
     RestartPlayer,
     Cover(String),
     Lyrics(crate::lyrics::Song),
+    /// The first step of the tutorial: who are you, and do you have Premium?
+    Meet,
+    /// The person says themselves whether they have Premium, because Spotify did not.
+    HasPremium(bool),
     SignIn,
     PairPlayer,
     SignOut,
@@ -42,6 +48,14 @@ pub enum Request {
     CreatePlaylist { name: String, uris: Vec<String> },
     UpdatePlaylist(String, PlaylistChanges),
     DeletePlaylist(String),
+    AddFiles(Vec<std::path::PathBuf>),
+    RemoveFiles(Vec<String>),
+    /// Looks for music on the phone. The first time it also finds songs that were taken off the list, and tells how many there are.
+    FindFiles { first: bool },
+    MeasureStorage,
+    ClearSaved,
+    PlayFiles { songs: Vec<crate::files::Song>, first: String },
+    Files(Command),
     Shutdown,
     Focus(bool),
     Jam(jam::worker::Action),
@@ -56,6 +70,11 @@ pub enum Request {
 
 pub enum Msg {
     Player(Update),
+    File(crate::player::Event),
+    Files(Vec<crate::files::Song>),
+    FilesAdded { new: usize, unreadable: usize },
+    FilesFound(usize),
+    Storage(crate::system::Storage),
     Cover(String, Vec<u8>),
     Lyrics(String, crate::lyrics::Found),
     Auth { signed_in: bool, error: Option<String> },
@@ -78,6 +97,7 @@ pub enum Msg {
     Jam(Option<jam::api::Jam>),
     JamFailed(String),
     JamSignIn,
+    Met(Result<jam::auth::Plan, String>),
     JamOffer(String, Option<String>),
     Radio(String, Option<String>),
     Members(String, Vec<String>),
@@ -137,7 +157,7 @@ async fn find_lyrics(http: &reqwest::Client, song: &crate::lyrics::Song) -> crat
 }
 
 async fn watch_for_updates(http: reqwest::Client, out: async_channel::Sender<Msg>) {
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = crate::update::place() {
         crate::update::clean_up(&exe);
     }
     loop {
@@ -149,7 +169,7 @@ async fn watch_for_updates(http: reqwest::Client, out: async_channel::Sender<Msg
 }
 
 async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::Sender<Msg>) {
-    let http = reqwest::Client::builder().user_agent("Rusty Player").build().expect("http client");
+    let http = crate::http::client();
     let (ctl_tx, ctl_rx) = async_channel::unbounded();
     let (upd_tx, upd_rx) = async_channel::unbounded();
     let player = tokio::spawn(soloist::run(http.clone(), ctl_rx, upd_tx));
@@ -157,6 +177,18 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
     tokio::spawn(async move {
         while let Ok(u) = upd_rx.recv().await {
             let _ = fwd.send(Msg::Player(u)).await;
+        }
+    });
+
+    let unsure = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let shelf = crate::files::Shelf::open();
+    let _ = out.send(Msg::Files(shelf.songs())).await;
+    let (file_tx, file_rx) = async_channel::unbounded();
+    let deck = crate::files::player::spawn(shelf.clone(), 100, file_tx);
+    let fwd = out.clone();
+    tokio::spawn(async move {
+        while let Ok(event) = file_rx.recv().await {
+            let _ = fwd.send(Msg::File(event)).await;
         }
     });
 
@@ -188,7 +220,7 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
                     let progress = |p| {
                         let _ = out.try_send(Msg::UpdateProgress(p));
                     };
-                    let res = match std::env::current_exe() {
+                    let res = match crate::update::place() {
                         Ok(exe) => crate::update::install(&http, &found, &exe, progress).await.map_err(|e| e.to_string()),
                         Err(e) => Err(e.to_string()),
                     };
@@ -200,6 +232,61 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
             }
             Request::RestartPlayer => {
                 let _ = ctl_tx.send(Control::Restart).await;
+            }
+            Request::AddFiles(paths) => {
+                let (shelf, out) = (shelf.clone(), out.clone());
+                tokio::task::spawn_blocking(move || {
+                    let added = shelf.add(&paths);
+                    let _ = out.send_blocking(Msg::Files(shelf.songs()));
+                    let _ = out.send_blocking(Msg::FilesAdded { new: added.new, unreadable: added.unreadable });
+                });
+            }
+            Request::RemoveFiles(uris) => {
+                let _ = deck.send(Order::Forget(uris.clone()));
+                let shelf = shelf.clone();
+                tokio::task::spawn_blocking(move || shelf.remove(&uris));
+            }
+            Request::FindFiles { first } => {
+                let (shelf, out) = (shelf.clone(), out.clone());
+                tokio::task::spawn_blocking(move || {
+                    #[cfg(target_os = "android")]
+                    let there = crate::android::music_on_phone();
+                    #[cfg(not(target_os = "android"))]
+                    let there: Option<Vec<std::path::PathBuf>> = None;
+                    if first {
+                        shelf.show_hidden();
+                    }
+                    let new = shelf.find(&there.unwrap_or_default(), |songs| drop(out.send_blocking(Msg::Files(songs))));
+                    if new.is_some() {
+                        let _ = out.send_blocking(Msg::Files(shelf.songs()));
+                    }
+                    if first {
+                        let _ = out.send_blocking(Msg::FilesFound(new.unwrap_or(0)));
+                    }
+                });
+            }
+            req @ (Request::MeasureStorage | Request::ClearSaved) => {
+                let out = out.clone();
+                tokio::task::spawn_blocking(move || {
+                    if matches!(req, Request::ClearSaved) {
+                        crate::system::clear_saved();
+                    }
+                    let _ = out.send_blocking(Msg::Storage(crate::system::storage()));
+                });
+            }
+            Request::PlayFiles { songs, first } => {
+                let _ = deck.send(Order::Play { songs, first });
+            }
+            Request::Files(command) => {
+                let _ = deck.send(Order::Do(command));
+            }
+            Request::Cover(url) if crate::files::is_file(&url) => {
+                let (shelf, out) = (shelf.clone(), out.clone());
+                tokio::task::spawn_blocking(move || {
+                    if let Some(bytes) = shelf.cover(&url) {
+                        let _ = out.send_blocking(Msg::Cover(url, bytes));
+                    }
+                });
             }
             Request::Cover(url) => {
                 let http = http.clone();
@@ -250,6 +337,9 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
             Request::ForgetEverything => {
                 let _ = jam_tx.send(jam::worker::Action::Forget).await;
                 let (api, out, ctl) = (api.clone(), out.clone(), ctl_tx.clone());
+                let _ = deck.send(Order::Forget(shelf.songs().into_iter().map(|s| s.uri).collect()));
+                shelf.clear();
+                let _ = out.send(Msg::Files(Vec::new())).await;
                 tokio::spawn(async move {
                     api.sign_out().await;
                     let res = soloist::while_stopped(&ctl, setup::forget_everything()).await;
@@ -261,6 +351,27 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
             }
             Request::PairPlayer => {
                 let _ = ctl_tx.send(Control::SignIn).await;
+            }
+            Request::Meet => {
+                let (http, out, unsure) = (http.clone(), out.clone(), unsure.clone());
+                tokio::spawn(async move {
+                    let met = meet(&http, &unsure).await;
+                    if !met.as_ref().is_err_and(|e| e == crate::web_api::auth::SIGN_IN_RESTARTED) {
+                        let _ = out.send(Msg::Met(met)).await;
+                    }
+                });
+            }
+            Request::HasPremium(yes) => {
+                let visitor = unsure.lock().unwrap().take();
+                let out = out.clone();
+                tokio::spawn(async move {
+                    let met = match visitor {
+                        _ if !yes => Ok(Plan::Free),
+                        Some(visitor) => jam::auth::keep(visitor).await.map(|_| Plan::Premium).map_err(|e| e.to_string()),
+                        None => Err("Sign in again".into()),
+                    };
+                    let _ = out.send(Msg::Met(met)).await;
+                });
             }
             Request::SignIn => {
                 let (api, http, out, ctl) = (api.clone(), http.clone(), out.clone(), ctl_tx.clone());
@@ -292,12 +403,47 @@ async fn put_back(api: &WebApi, playlist: &str, uri: &str, at: usize) -> bool {
     false
 }
 
+fn changes_the_song(cmd: &crate::player::Command) -> bool {
+    use crate::player::Command;
+    matches!(cmd, Command::SkipNext | Command::SkipPrev | Command::Play { .. })
+}
+
+/// Spotify needs a moment before it tells what plays now.
+async fn look_soon(api: &WebApi, out: &async_channel::Sender<Msg>) {
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    if let Ok(r) = api.remote_state().await {
+        let _ = out.send(Msg::Remote(r)).await;
+    }
+}
+
+/// Goes on with the last song, also when Spotify was asleep.
+async fn play_on_this_phone(api: &WebApi) -> anyhow::Result<()> {
+    #[cfg(target_os = "android")]
+    crate::android::wake_spotify();
+    let mut last = crate::web_api::NotListed.into();
+    for _ in 0..3 {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        match api.wake_here().await {
+            Ok(()) => return Ok(()),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
 async fn web(api: WebApi, req: Request, out: async_channel::Sender<Msg>) {
     let was_signed_in = !api.signed_out().await;
     match req {
         Request::Remote(cmd) => {
-            if let Err(e) = api.remote_command(&cmd).await {
-                let _ = out.send(Msg::Notice(format!("The other device did not respond: {e}"))).await;
+            let mut done = api.remote_command(&cmd).await;
+            if crate::MOBILE && done.is_err() && cmd == (crate::player::Command::Play { uri: None }) {
+                done = play_on_this_phone(&api).await;
+            }
+            match done {
+                Ok(()) if changes_the_song(&cmd) => look_soon(&api, &out).await,
+                Ok(()) => {}
+                Err(e) if e.is::<crate::web_api::NotListed>() => drop(out.send(Msg::Notice(crate::start::WAKE_SPOTIFY.into())).await),
+                Err(e) => drop(out.send(Msg::Notice(format!("{} did not respond: {e}", if crate::MOBILE { "Spotify" } else { "The other device" }))).await),
             }
         }
         Request::LoadDevices => {
@@ -315,6 +461,7 @@ async fn web(api: WebApi, req: Request, out: async_channel::Sender<Msg>) {
                 let _ = out.send(Msg::Remote(r)).await;
             }
         }
+        Request::LookRemote if crate::MOBILE => look_soon(&api, &out).await,
         Request::LookRemote => {
             if let Ok(r) = api.remote_state().await {
                 let _ = out.send(Msg::Remote(r)).await;
@@ -421,7 +568,7 @@ async fn web(api: WebApi, req: Request, out: async_channel::Sender<Msg>) {
                 Route::Album(id) => api.album(id, sink).await,
                 Route::Show(id) => api.show(id, sink).await,
                 Route::Artist(id) => api.artist(id).await.map(sink),
-                Route::Home | Route::Search(_) | Route::Settings | Route::Profile | Route::Lyrics => Ok(()),
+                Route::Home | Route::Files(_) | Route::Search(_) | Route::Settings | Route::Profile | Route::Lyrics => Ok(()),
             };
             match res {
                 Ok(()) => {
@@ -559,6 +706,21 @@ fn not_on_the_list(e: &anyhow::Error) -> bool {
     e.to_string().ends_with(&reqwest::StatusCode::FORBIDDEN.to_string())
 }
 
+async fn meet(http: &reqwest::Client, unsure: &std::sync::Mutex<Option<jam::auth::Visitor>>) -> Result<Plan, String> {
+    let said = |e: anyhow::Error| e.to_string();
+    let leg = jam::auth::leg().map_err(said)?;
+    crate::web_api::auth::open_browser(leg.url()).map_err(said)?;
+    let visitor = jam::auth::meet(http, leg).await.map_err(said)?;
+    match visitor.plan {
+        Plan::Premium => jam::auth::keep(visitor).await.map(|_| Plan::Premium).map_err(said),
+        Plan::Free => Ok(Plan::Free),
+        Plan::Unknown => {
+            *unsure.lock().unwrap() = Some(visitor);
+            Ok(Plan::Unknown)
+        }
+    }
+}
+
 async fn sign_in(api: &WebApi, http: &reqwest::Client, out: &async_channel::Sender<Msg>) -> bool {
     let jam = (!jam::auth::has_credentials()).then(jam::auth::leg).and_then(Result::ok);
     let restarted = |e: &anyhow::Error| e.to_string() == crate::web_api::auth::SIGN_IN_RESTARTED;
@@ -588,6 +750,10 @@ async fn sign_in(api: &WebApi, http: &reqwest::Client, out: &async_channel::Send
         && let Err(e) = jam::auth::finish(http, leg).await
     {
         if restarted(&e) {
+            return false;
+        }
+        if e.to_string() == jam::auth::NEEDS_PREMIUM {
+            let _ = out.send(Msg::Met(Ok(Plan::Free))).await;
             return false;
         }
         let _ = out.send(Msg::Notice("Jam is not signed in yet. You can sign in from the Jam card.".into())).await;

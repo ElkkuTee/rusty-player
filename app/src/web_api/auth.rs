@@ -108,6 +108,10 @@ fn bind_login_server(addr: &str) -> Result<tiny_http::Server> {
     })
 }
 
+#[cfg(target_os = "android")]
+pub use crate::android::open_browser;
+
+#[cfg(not(target_os = "android"))]
 pub fn open_browser(url: &str) -> Result<()> {
     #[cfg(target_os = "windows")]
     let (program, args) = ("rundll32", ["url.dll,FileProtocolHandler", url]);
@@ -367,7 +371,7 @@ mod tests {
         runtime.block_on(async {
             let library = Leg::bind(&provider, "127.0.0.1:0", "library", "a b").unwrap();
             let jam = Leg::bind(&provider, "127.0.0.1:0", "jam", "c").unwrap();
-            let http = reqwest::Client::new();
+            let http = crate::http::client();
             let (start, next) = (library.url().to_owned(), Some(jam.url().to_owned()));
             let browser = http.clone();
             let tab = tokio::spawn(async move { browser.get(start).send().await.unwrap().text().await.unwrap() });

@@ -17,6 +17,11 @@ use apple_native_keyring_store::keychain::Store;
 #[cfg(target_os = "macos")]
 const STORE_NAME: &str = "The macOS Keychain";
 
+#[cfg(target_os = "android")]
+use android_native_keyring_store::Store;
+#[cfg(target_os = "android")]
+const STORE_NAME: &str = "The Android keystore";
+
 fn entry_in(service: &str, name: &str) -> Option<Entry> {
     INIT.call_once(|| {
         if let Ok(store) = Store::new() {

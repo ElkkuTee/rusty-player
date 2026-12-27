@@ -4,72 +4,53 @@
 
 # Rusty Player
 
-[**Download for Windows**](https://github.com/ElkkuTee/rusty-player/releases/latest/download/Rusty-Player.exe)
+[**Windows**](https://github.com/ElkkuTee/rusty-player/releases/latest/download/Rusty-Player.exe) · [**Android**](https://github.com/ElkkuTee/rusty-player/releases/latest/download/Rusty-Player.apk)
 
 </div>
 
-A Spotify player for Windows, written in Rust.
+A music player for Spotify and your own files, made with Rust.
 
-I made this because the normal Spotify app is laggy. It uses your own Spotify account, so you get the same music and the same library, just in a lighter app that you can make look how you want. It's mostly made for me and my friends, but anyone can use it.
+I made this because the normal Spotify app is laggy. It's mostly for me and my friends but anyone can use it.
 
 ## What you need
 
-* Windows 10 or 11
-* Spotify Premium
-* Your own Spotify developer app. It's free and the app shows you how to make one with pictures
+* Windows 10 or 11, or Android 8 and up.
+* Spotify Premium and a free developer app if you want to use Spotify. The app shows you how to make one.
+
+If you don't have Spotify you can just continue without signing in and play your own files.
 
 ## What's in it
 
-* The normal stuff: songs, albums, playlists, Liked Songs, podcasts, search, artist pages and your profile
-* Lyrics that follow the song
-* Keybinds that work everywhere, even when you're in another program
-* Nine themes. One of them takes its colours from the song that's playing
-* Backgrounds like stars, aurora and gradients, and they can be animated. You can also use your own picture or GIF
-* Different fonts and text sizes
-* A small popup when a new song starts
-* A mini player that stays on top of other windows. It has three styles
-* A sleep timer. It's the moon button in the player
-* Playlist tools. Pick many songs at once, play them next, sort by date added and find duplicates
-* A 10 band equalizer where you can save your own sounds
-* Jams, and moving the music to your phone or a speaker
-* Similar songs keep playing when your list ends
+* Your Spotify library, search, lyrics, podcasts, Jams and etc.
+* Your own music files like MP3, FLAC, M4A, OGG and WAV. These work offline too.
+* Nine themes and moving backgrounds, and you can use your own pictures and fonts.
+* An equalizer, a sleep timer and tools for your playlists.
+* A mini player and keybinds that work everywhere, but only on Windows.
+* On Android it can find the music on your phone, and there's a battery saver and full screen too.
 
 ## How to install
 
-1. Download `Rusty-Player.exe` and put it in its own folder. There's no installer, that one file is the whole app
-2. Open it. Windows might warn you because the file isn't signed. Click **More info** and then **Run anyway**
-3. Follow the steps in the app
+**Windows:** Put `Rusty-Player.exe` in its own folder and open it. If Windows warns you, click **More info** and then **Run anyway**. It only does that because the file isn't signed yet.
 
-## Updates
+**Android:** Open `Rusty-Player.apk` on your phone, let your browser install apps and click **Install**.
 
-The app checks for a new version when you open it. If there is one, a download button shows up at the top right. Click it and the app updates and restarts.
-
-You can also turn on automatic updates or check for one yourself in **Settings > General**. Your settings and logins stay when you update.
-
-## Setting it up
-
-The app walks you through all of this, but here it is if you get stuck.
-
-1. Make an app on the [Spotify dashboard](https://developer.spotify.com/dashboard). Use `http://127.0.0.1:8989/login` as the redirect URI
-2. Copy its Client ID into Rusty Player
-3. Add your own Spotify name and email under **User Management**
-4. Copy your player key from the [key page](https://developer.spotify.com/dashboard/soloist) and paste it in
-5. Sign in with Spotify. It might ask you to agree twice
-6. Open the normal Spotify app once, click the devices icon and pick **Rusty Player**. After that you don't need it open
+You only need to do this once because the app tells you when there's a new version.
 
 ## Good to know
 
-* The music plays through Soloist, which is Spotify's own player. The app downloads it for you. Each version of it only works for about 90 days, then you get an **Update player** button
-* Jams, similar songs and logging the player in use parts of Spotify that aren't really meant for other apps, so they could stop working one day
-* Your logins are saved in Windows, not in a file. There's no tracking. The app only talks to Spotify, GitHub for updates and [LRCLIB](https://lrclib.net) for lyrics. LRCLIB only gets the name, artist, album and length of the song
-* If you want to remove everything, use **Delete everything** in **Settings > Connection**. It logs you out and clears your keys and settings
+* On Windows the Spotify songs play through Soloist, which is Spotify's own player. The app downloads it for you and it needs an update about every 90 days.
+* On Android it controls the normal Spotify app, so you need to have that installed too.
+* You can't download Spotify songs for offline here, because Spotify only allows that in their own app.
+* Jams and similar songs use parts of Spotify that aren't really made for other apps, so they might stop working one day.
+* There's no tracking. The app only talks to Spotify, GitHub for updates and [LRCLIB](https://lrclib.net) for lyrics.
+* If you want everything gone, click **Delete everything** in **Settings > Connection**.
 
-Want to build it yourself or change something? Look at [CONTRIBUTING.md](CONTRIBUTING.md).
+## Credits and licence
 
-## Licence
+It's open source with the [MIT](LICENSE) licence, so you can do pretty much whatever you want with the code. If you want to change something, look at [CONTRIBUTING.md](CONTRIBUTING.md).
 
-[MIT](LICENSE), so you can do pretty much what you want with the code.
-
-Rusty Player is based on [Rustify](https://github.com/fozenistaken/rustify) by fozenistaken and yigitkokoglu. The Spotify logo and like icons in `app/assets/spotify` belong to Spotify and aren't part of the licence. Soloist is Spotify's own software and isn't in this repo.
+* It's based on [Rustify](https://github.com/fozenistaken/rustify) by fozenistaken and yigitkokoglu.
+* The Spotify logo and like icons in `app/assets/spotify` belong to Spotify, so they aren't part of the licence. Soloist is Spotify's too and it isn't in this repo.
+* The Roboto fonts in `app/assets/fonts` use the [Open Font License](app/assets/fonts/OFL.txt).
 
 This isn't made or supported by Spotify.

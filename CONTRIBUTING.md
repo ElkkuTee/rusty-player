@@ -1,82 +1,80 @@
-# Building and changing Rusty Player
+# Working on Rusty Player
 
-## How to build it
+## Windows
 
-You need [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools. Rustup asks if you want to install those.
+Install [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools, then run these.
 
 ```powershell
 cd app
 cargo test
-cargo build --release
+cargo run --release
 ```
 
-The app ends up in `app/target/release/rusty-player.exe`. The first build takes a while, around 6 to 10 minutes.
+The first build takes like 6 to 10 minutes. If `librespot-core` stops building after an update, run `cargo update -p vergen --precise 9.0.6`.
 
-* Rustup gets the right Rust version by itself, it's set in `app/rust-toolchain.toml`
-* Only Windows is tested. There is some old Mac code in there, but nobody has tried it in a while
-* If `librespot-core` stops building after you update packages, run `cargo update -p vergen --precise 9.0.6`
+## Android
 
-## Before you run it
+You need Java 17 or newer and Google's [command line tools](https://developer.android.com/studio#command-line-tools-only) in `~/Android/Sdk`. Then run these in Git Bash.
 
-* Use your own Spotify developer app, and never commit a Client Secret or a token
-* If you call Spotify too much it blocks your developer app for hours. Set `RUSTY_PLAYER_OFFLINE=1` when you only work on the looks. Playing music still works
-* Set `RUSTY_PLAYER_DATA_ROOT` to an empty folder to test the first setup. Your real settings and logins aren't touched then
-* `RUSTY_PLAYER_CLIENT_ID` uses another Client ID than the one saved in the app
+```bash
+rustup target add aarch64-linux-android
+sdkmanager "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0"
+packaging/android.sh --fast
+```
 
-## How the code is written
+That makes `dist/Rusty-Player-debug.apk`, and you can have it on your phone at the same time as the real app. If you only want to know if the code compiles, use `--check`.
 
-* Make it work first, then make it good, then fast, then clean
-* Don't write the same thing twice. Check if there's already a helper for it
-* Only comment what the code can't say itself
-* Don't add code for things that can't happen
-* If the logic isn't super simple, add a small test for it
-* Use the helpers in `theme.rs` for colours, glow and shadows, so everything looks the same
-* Buttons react right away. Change the screen first and put it back if Spotify says no
-* Long names end in `...` and nothing sticks out of its box. `window_tests.rs` checks that
+If you don't have a phone with you, set `RUSTY_PLAYER_PHONE=411x891` and use `cargo run`. It shows the phone version on your PC.
 
-## How to release a new version
+## Testing safely
 
-1. Raise `version` in `app/Cargo.toml` and run `cargo check`
-2. Write what's new in `docs/release-notes.md`
-3. Try the app on your own PC, because everyone gets the update
-4. Commit it and push a tag with the same number:
+* Set `RUSTY_PLAYER_DATA_ROOT` to an empty folder to start fresh. Your real settings and logins stay how they are.
+* Set `RUSTY_PLAYER_OFFLINE=1` when you don't need Spotify. If you call it too much it blocks your developer app for hours.
+* Set `RUSTY_PLAYER_CLIENT_ID` if you want to use another Client ID than the saved one.
+
+## How to write the code
+
+* Make it work first, then make it good, then fast, then clean.
+* Check if there's already a helper before you make a new one. Colours and shadows are in `theme.rs`.
+* Only comment stuff the code can't say itself.
+* If something is tricky, add a small test for it.
+* Buttons should react right away. If Spotify says no, just put it back.
+* Long names end in `...` and nothing sticks out of its box. `window_tests.rs` checks that.
+* New settings in `Prefs` need a default so nobody loses their old ones.
+
+## How to release
+
+1. Raise `version` in `app/Cargo.toml` and run `cargo check`.
+2. Write what's new in `docs/release-notes.md`.
+3. Try it yourself first, because everyone gets the update.
+4. Commit it and push a tag with the same number.
 
    ```powershell
-   git tag v1.2.1
-   git push origin main v1.2.1
+   git tag v2.0.0
+   git push origin main v2.0.0
    ```
 
-GitHub tests it, builds it and puts it on the releases page. The app only takes an update if the version is higher, the file is called `Rusty-Player.exe` and its SHA-256 matches the one on GitHub.
+GitHub then tests it, builds both apps and puts them on the same page. The app only updates if the version is higher and the SHA-256 matches the one on GitHub.
 
-When you add a new setting to `Prefs`, give it a default. That way people keep their old settings when they update.
+The Android app needs a signing key. Run `packaging/new-android-key.ps1` once and add the two secrets it tells you about on GitHub. Keep the file and the password safe, because without them nobody can update.
 
-You can build the same file yourself with this:
+## Don't commit these
 
-```powershell
-powershell -ExecutionPolicy Bypass -File packaging\share.ps1
-```
-
-## Commits
-
-* Keep the title short, and say in the text what you tested and what you didn't
-* If you save an answer from Spotify for a test, take out the names, ids and pictures first
-* Don't commit `soloist/` or `target/`
+* Client Secrets, tokens or signing keys.
+* `soloist/` or `target/`.
+* Real names, ids or pictures if you save an answer from Spotify for a test.
 
 ## Where things are
 
 | What | Where |
 |---|---|
-| Windows, pages and panels | `app/src/ui/` |
-| Colours, backgrounds and animations | `theme.rs`, `sky.rs` and `motion.rs` in `app/src/ui/` |
-| Settings | `app/src/store.rs`, `app/src/ui/settings.rs` |
-| Keybinds | `app/src/keybinds.rs`, `app/src/ui/keybinds.rs` |
-| Equalizer | `app/src/effects/`, `app/src/ui/equalizer.rs` |
-| Lyrics | `app/src/lyrics.rs`, `app/src/ui/lyrics.rs` |
-| Everything that talks to Spotify | `app/src/backend.rs`, `app/src/web_api/` |
-| The player | `app/src/player/` |
-| Queue and cache | `app/src/queue.rs`, `app/src/cache.rs` |
+| Pages and panels | `app/src/ui/` |
+| Phone and tablet layout | `room.rs`, `phone.rs` and `touch.rs` in `app/src/ui/` |
+| Spotify | `app/src/backend.rs`, `app/src/web_api/`, `app/src/player/` |
+| Your own files | `app/src/files/` |
 | Jams and similar songs | `app/src/jam/` |
-| First setup | `app/src/setup.rs`, `app/src/ui/setup.rs` |
-| Updates | `app/src/update.rs`, `app/src/ui/update.rs` |
-| The file people download | `packaging/share.ps1`, `.github/workflows/build.yml` |
-| Speed test | `tools/measure.ps1` |
+| Equalizer | `app/src/effects/` |
+| Settings | `app/src/store.rs` |
+| Updates | `app/src/update.rs` |
+| Android only | `app/src/android.rs`, `android/` |
+| Builds | `packaging/`, `.github/workflows/build.yml` |

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use gpui::{AnyElement, Context, Focusable, FontWeight, IntoElement, MouseButton, ParentElement, Styled, Window, div, prelude::*};
 
-use super::pages::{PAGE_X, RowKind, page, section};
+use super::pages::{RowKind, page, section};
 use super::shell::Shell;
 use super::zoom::px;
 use super::{icon, label, theme};
@@ -153,7 +153,7 @@ impl Shell {
     }
 
     fn findings(&mut self, mut r: SearchResults, cx: &mut Context<Self>) -> gpui::Div {
-        let room = self.main_w - 2. * PAGE_X;
+        let room = self.main_w - 2. * super::room::page_x();
         let split = room >= SIDE_BY_SIDE && !r.tracks.is_empty();
         let songs_w = if split { ((room - COLUMN_GAP) * 7. / 12.).floor() } else { room };
         let cards_w = if split { room - COLUMN_GAP - songs_w } else { room };
@@ -181,10 +181,27 @@ impl Shell {
         body
     }
 
+    /// The person's own files that match, above what Spotify finds.
+    fn own_findings(&mut self, q: &str, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let tracks = self.model.read(cx).found_files(q);
+        if tracks.is_empty() {
+            let alone = !self.model.read(cx).signed_in();
+            return alone.then(|| label(format!("Nothing in Your files for \u{201c}{q}\u{201d}."), 15., FontWeight::NORMAL, theme::soft()).pt(px(16.)));
+        }
+        let uris = Rc::new(tracks.iter().map(|t| t.uri.clone()).collect::<Vec<_>>());
+        let rows: Vec<_> = tracks.iter().enumerate().map(|(i, t)| self.track_row(("s-file", i), RowKind::Plain, t, None, uris.clone(), cx)).collect();
+        Some(div().w_full().pt(px(12.)).flex().flex_col().gap(px(10.)).child(section("Your files").pl(px(12.))).child(div().flex().flex_col().children(rows)))
+    }
+
     pub(super) fn search_page(&mut self, q: &str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let body = page().items_center().child(self.search_field(window, cx));
         if q.is_empty() {
             return body.child(self.recent_searches(cx)).into_any_element();
+        }
+        let own = self.own_findings(q, cx);
+        let body = body.children(own);
+        if !self.model.read(cx).signed_in() {
+            return body.into_any_element();
         }
         let Some((shown, found)) = self.model.read(cx).search.clone() else { return body.into_any_element() };
         if shown == q && nothing_in(&found) {

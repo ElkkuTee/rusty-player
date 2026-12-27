@@ -9,7 +9,11 @@ use crate::store::Prefs;
 use crate::update::Found;
 
 const NOW: &str = env!("CARGO_PKG_VERSION");
-const HOW: &str = "New versions then download by themselves and start the next time you open the app. Your settings and sign-ins stay.";
+const HOW: &str = if crate::MOBILE {
+    "New versions then download by themselves, and Android asks before it installs them."
+} else {
+    "New versions then download by themselves and start the next time you open the app. Your settings and sign-ins stay."
+};
 
 #[derive(Default)]
 pub(super) enum State {
@@ -41,12 +45,21 @@ impl Model {
         }
     }
 
+    fn use_update(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "android")]
+        if let Err(e) = crate::android::install_update() {
+            self.show_notice(format!("Android did not take the update: {e}"), cx);
+        }
+        #[cfg(not(target_os = "android"))]
+        cx.restart();
+    }
+
     fn press_update(&mut self, cx: &mut Context<Self>) {
         match &mut self.update {
             State::Unknown | State::Newest | State::Unreachable => self.check_update(),
             State::Found(_) => self.get_update(true),
             State::Getting { restart, .. } => *restart = true,
-            State::Ready(_) => cx.restart(),
+            State::Ready(_) => self.use_update(cx),
             State::Checking => {}
         }
         cx.notify();
@@ -76,7 +89,7 @@ impl Model {
                     Ok(()) => {
                         self.update = State::Ready(found.version);
                         if restart {
-                            cx.restart();
+                            self.use_update(cx);
                         }
                     }
                     Err(why) => {
@@ -122,13 +135,17 @@ impl Shell {
 
     pub(super) fn updates_group(&mut self, p: &Prefs, cx: &mut Context<Self>) -> AnyElement {
         let (status, action): (SharedString, Option<SharedString>) = match &self.model.read(cx).update {
-            State::Unknown => (format!("You have version {NOW}").into(), Some("Check for updates".into())),
+            State::Unknown => (format!("Version {NOW}").into(), Some("Check now".into())),
             State::Checking => ("Checking for a new version".into(), None),
             State::Newest => (format!("{NOW} is the newest version").into(), Some("Check again".into())),
             State::Unreachable => ("Could not reach GitHub".into(), Some("Try again".into())),
             State::Found(found) => (format!("Version {} is available", found.version).into(), Some("Update now".into())),
             State::Getting { found, done, .. } => (format!("Downloading version {}", found.version).into(), Some(percent(*done))),
-            State::Ready(version) => (format!("Version {version} is installed").into(), Some("Restart now".into())),
+            State::Ready(version) => if crate::MOBILE {
+                (format!("Version {version} is ready").into(), Some("Install".into()))
+            } else {
+                (format!("Version {version} is installed").into(), Some("Restart now".into()))
+            },
         };
         let action = action.map(|text| {
             super::setup::quiet_button("set-update", text)

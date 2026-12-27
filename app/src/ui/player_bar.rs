@@ -78,14 +78,18 @@ pub(super) fn follow_mouse<T: 'static>(cx: &Context<T>, on: impl Fn(&mut T, Poin
     .size_0()
 }
 
+/// Every step draws the window again, so a phone takes fewer.
+const PROGRESS: Duration = Duration::from_millis(if crate::MOBILE { 500 } else { 250 });
+
 impl PlayerBar {
     pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(250)).await;
+                cx.background_executor().timer(PROGRESS).await;
                 let alive = this.update(cx, |bar, cx| {
-                    if bar.model.read(cx).heard().0 {
+                    let m = bar.model.read(cx);
+                    if m.heard().0 && (m.window_active || !crate::MOBILE) {
                         cx.notify();
                     }
                 });
@@ -136,7 +140,7 @@ impl PlayerBar {
             .id(id)
             .group(id)
             .relative()
-            .h(px(16.))
+            .h(px(if crate::mobile() { 28. } else { 16. }))
             .flex()
             .items_center()
             .cursor_pointer()
@@ -154,6 +158,10 @@ impl PlayerBar {
                     slide(this, fraction(pressed.get(), e.position), false, cx);
                 }),
             )
+            .child(super::touch::drag(cell, cx, {
+                let at = cell.clone();
+                move |bar: &mut Self, to, done, cx| slide(bar, fraction(at.get(), to), done, cx)
+            }))
             .child(
                 div()
                     .w_full()
@@ -292,6 +300,9 @@ impl Render for PlayerBar {
         if self.overlay {
             return self.overlay(window, cx);
         }
+        if super::room::phone() {
+            return self.phone(cx);
+        }
         let p = self.model.read(cx).playback.clone();
         let pos = self.position(cx);
         let dur = p.duration_ms();
@@ -335,6 +346,7 @@ impl Render for PlayerBar {
                             .read(cx)
                             .remote
                             .as_ref()
+                            .filter(|r| !p.is_this_device(&r.device))
                             .map(|r| label(format!("Playing on {}", r.device), 12., FontWeight::SEMIBOLD, theme::accent())),
                     ),
             );

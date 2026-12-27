@@ -77,7 +77,7 @@ impl Model {
     }
 
     pub fn arm_effects(&self) {
-        effects::arm(self.curve() != Curve::default() || self.shows_equalizer());
+        effects::arm(!self.plays_files() && (self.curve() != Curve::default() || self.shows_equalizer()));
     }
 
     fn curve(&self) -> Curve {

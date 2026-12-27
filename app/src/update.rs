@@ -14,6 +14,11 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 const FILE: &str = "Rusty-Player.exe";
 #[cfg(target_os = "macos")]
 const FILE: &str = "Rusty-Player-macOS";
+#[cfg(target_os = "android")]
+const FILE: &str = "Rusty-Player.apk";
+#[cfg(target_os = "android")]
+const NOT_REPLACED: &str = "The update could not be saved. There may be no space left";
+#[cfg(not(target_os = "android"))]
 const NOT_REPLACED: &str = "Windows did not let the app replace its file. Download it from github.com/ElkkuTee/rusty-player";
 
 #[derive(Deserialize)]
@@ -74,6 +79,9 @@ pub fn clean_up(exe: &Path) {
     for file in leftovers(exe) {
         let _ = std::fs::remove_file(file);
     }
+    if crate::MOBILE {
+        let _ = std::fs::remove_file(exe);
+    }
 }
 
 fn verify(file: &Path, sha256: &str) -> Result<()> {
@@ -84,8 +92,19 @@ fn verify(file: &Path, sha256: &str) -> Result<()> {
     Ok(())
 }
 
+/// The file an update takes the place of. Android replaces the app itself, so there the new one only waits.
+pub fn place() -> Result<PathBuf> {
+    #[cfg(target_os = "android")]
+    return crate::android::update_file();
+    #[cfg(not(target_os = "android"))]
+    Ok(std::env::current_exe()?)
+}
+
 fn swap(new: &Path, exe: &Path, old: &Path) -> std::io::Result<()> {
     let _ = std::fs::remove_file(old);
+    if crate::MOBILE {
+        return std::fs::rename(new, exe);
+    }
     std::fs::rename(exe, old)?;
     std::fs::rename(new, exe).inspect_err(|_| {
         let _ = std::fs::rename(old, exe);
@@ -158,7 +177,7 @@ mod tests {
                 let _ = request.respond(tiny_http::Response::from_string("abc"));
             }
         });
-        let http = reqwest::Client::new();
+        let http = crate::http::client();
         let update = |sha256: &str| Found { version: "9.0.0".into(), url: url.clone(), sha256: sha256.into() };
 
         let damaged = install(&http, &update("00"), &exe, |_| ()).await;

@@ -3,9 +3,20 @@ use crate::backend::Request;
 use crate::player::{Command, Entity};
 
 impl Model {
+    /// On Android the Spotify app always plays, so everything goes through Spotify.
+    pub(super) fn plays_elsewhere(&self) -> bool {
+        crate::MOBILE || self.remote.is_some()
+    }
+
     pub fn send(&self, cmds: impl IntoIterator<Item = Command>) {
         for c in cmds {
-            self.request(if self.remote.is_some() { Request::Remote(c) } else { Request::Player(c) });
+            self.request(if self.plays_files() {
+                Request::Files(c)
+            } else if self.plays_elsewhere() {
+                Request::Remote(c)
+            } else {
+                Request::Player(c)
+            });
         }
     }
 

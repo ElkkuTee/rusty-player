@@ -646,17 +646,31 @@ struct RDevice {
     id: Option<String>,
     #[serde(default)]
     name: String,
+    #[serde(default, rename = "type")]
+    kind: String,
     #[serde(default)]
     is_active: bool,
 }
 
 /// Another PC can run Rusty Player on the same account. Then only the active one is surely this one, and the player is woken up first.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn own_device(devices: Vec<RDevice>) -> Option<String> {
     let mut own: Vec<_> = devices.into_iter().filter(|d| d.name == DEVICE_NAME && d.id.is_some()).collect();
     if own.len() > 1 {
         own.retain(|d| d.is_active);
     }
     own.pop()?.id
+}
+
+/// On Android the normal Spotify app on the same phone plays. It goes by the phone's name, or is the only phone there is.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn this_phone(devices: Vec<RDevice>, names: &[String]) -> Option<String> {
+    let mut phones: Vec<_> = devices.into_iter().filter(|d| d.id.is_some() && matches!(d.kind.as_str(), "Smartphone" | "Tablet")).collect();
+    if phones.len() > 1 {
+        let named = phones.iter().any(|d| names.contains(&d.name));
+        phones.retain(|d| if named { names.contains(&d.name) } else { d.is_active });
+    }
+    phones.pop()?.id
 }
 
 pub const DEVICE_NAME: &str = "Rusty Player";
@@ -904,9 +918,18 @@ impl WebApi {
             return Ok(id);
         }
         let d: RDevices = self.get("/me/player/devices", &[]).await?;
-        let id = own_device(d.devices).ok_or(super::NotListed)?;
+        #[cfg(target_os = "android")]
+        let own = this_phone(d.devices, crate::android::names());
+        #[cfg(not(target_os = "android"))]
+        let own = own_device(d.devices);
+        let id = own.ok_or(super::NotListed)?;
         *self.device.lock().expect("device lock") = Some(id.clone());
         Ok(id)
+    }
+
+    pub async fn wake_here(&self) -> Result<()> {
+        let id = self.device().await?;
+        self.transfer(&id).await
     }
 
     pub async fn play(&self, body: &serde_json::Value, here: bool) -> Result<()> {
@@ -990,11 +1013,24 @@ mod tests {
 
     #[test]
     fn two_pcs_with_the_same_name_are_told_apart() {
-        let device = |id: &str, name: &str, is_active| RDevice { id: Some(id.into()), name: name.into(), is_active };
+        let device = |id: &str, name: &str, is_active| RDevice { id: Some(id.into()), name: name.into(), kind: String::new(), is_active };
         assert_eq!(own_device(vec![device("p", "Phone", true), device("a", DEVICE_NAME, false)]).as_deref(), Some("a"));
         assert_eq!(own_device(vec![device("a", DEVICE_NAME, false), device("b", DEVICE_NAME, true)]).as_deref(), Some("b"));
         assert_eq!(own_device(vec![device("a", DEVICE_NAME, false), device("b", DEVICE_NAME, false)]), None, "it asks the player to wake up first");
         assert_eq!(own_device(vec![device("p", "Phone", true)]), None);
+    }
+
+    #[test]
+    fn a_phone_finds_its_own_spotify_among_the_devices() {
+        let device = |id: &str, name: &str, kind: &str, is_active| RDevice { id: Some(id.into()), name: name.into(), kind: kind.into(), is_active };
+        let names = ["Mine".to_owned()];
+        let pc = || device("pc", "Mine", "Computer", true);
+        assert_eq!(this_phone(vec![pc()], &names), None, "Spotify has to be woken up first");
+        assert_eq!(this_phone(vec![pc(), device("a", "Galaxy", "Smartphone", false)], &names).as_deref(), Some("a"));
+        let two = |active| vec![device("a", "Old", "Smartphone", active), device("b", "Mine", "Smartphone", false)];
+        assert_eq!(this_phone(two(true), &names).as_deref(), Some("b"));
+        assert_eq!(this_phone(two(true), &[]).as_deref(), Some("a"));
+        assert_eq!(this_phone(two(false), &[]), None);
     }
 
     #[test]

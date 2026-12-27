@@ -186,6 +186,141 @@ every_page_fits! {
     every_page_fits_big_letters_beside_the_queue: (1280., 800.), (true, true), letters(Theme::Song);
 }
 
+const PARTS: [&str; 13] = ["home-song", "home-liked", "home-files", "home-lyrics", "search", "findings", "settings", "settings-tabs", "songs", "actions", "lyrics", "lyrics-song", "files-add"];
+
+fn every_page_fits_a_hand(cx: &mut TestAppContext, room: (f32, f32), text_pct: u16) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    crate::PRETEND.set(Some(room));
+    let phone = room.0 < 600. || room.1 < 480.;
+    let shown = |(route, tab): &(Route, Tab)| *route != Route::Settings || !matches!(tab, Tab::Popups | Tab::Keybinds);
+    for at in routes().into_iter().filter(shown).chain([(Route::Files(crate::files::ALL.into()), Tab::General)]) {
+        let what = format!("{at:?} in {room:?} with {text_pct}% letters");
+        let (shell, _, cx) = open(cx, at, false, false, room);
+        shell.update(cx, |s, cx| {
+            s.model.update(cx, |m, _| m.prefs.look.text_pct = text_pct);
+            s.match_look(cx);
+        });
+        redraw(cx);
+        let mut spot = |name| place(cx, name);
+        let (main, player) = (spot("main").expect("no main"), spot("player").expect("no player"));
+        assert_eq!(spot("nav").is_some(), phone, "{what}: the buttons at the bottom");
+        assert_eq!(spot("rail").is_some(), !phone, "{what}: the rail");
+        assert!(player.left() >= px(12.) && player.right() <= px(room.0 - 12.) && player.bottom() <= px(room.1 - 12.), "{what}: player {player:?}");
+        if let Some(nav) = spot("nav") {
+            assert!(nav.left() >= px(12.) && nav.right() <= px(room.0 - 12.) && near(nav.bottom(), room.1 - 12.), "{what}: buttons {nav:?}");
+            assert!(player.bottom() <= nav.top() || player.right() <= nav.left(), "{what}: {player:?} covers {nav:?}");
+            assert!(near(main.size.width, room.0), "{what}: main {main:?}");
+        }
+        for name in PARTS {
+            let Some(part) = spot(name) else { continue };
+            assert!(part.left() >= main.left() + px(11.) && part.right() <= main.right() - px(11.), "{what}: {name} {part:?} sticks out of {main:?}");
+        }
+        for (open_it, card) in [(0, "lib-body"), (1, "side-body"), (2, "side-body")] {
+            shell.update(cx, |s, cx| {
+                s.lib_open = open_it == 0;
+                s.model.update(cx, |m, cx| {
+                    m.side_open = open_it > 0;
+                    m.side_tab = if open_it == 1 { SideTab::Playing } else { SideTab::Queue };
+                    cx.notify();
+                });
+            });
+            redraw(cx);
+            let body = place(cx, card).unwrap_or_else(|| panic!("{what}: no {card}"));
+            assert!(body.left() >= px(0.) && body.right() <= px(room.0) && body.bottom() <= px(room.1), "{what}: {card} {body:?}");
+            if let Some(play) = place(cx, "sheet-play").filter(|_| phone && open_it > 0) {
+                assert!(play.bottom() <= px(room.1 - 12.) && play.right() <= px(room.0 - 12.), "{what}: the big play button {play:?}");
+                assert!(body.bottom() <= play.top() || body.right() <= play.left(), "{what}: {card} {body:?} runs into {play:?}");
+            }
+        }
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+macro_rules! every_page_fits_a_hand {
+    ($($name:ident: $room:expr, $letters:expr;)+) => {
+        $(#[gpui::test]
+        fn $name(cx: &mut TestAppContext) {
+            every_page_fits_a_hand(cx, $room, $letters);
+        })+
+    };
+}
+
+every_page_fits_a_hand! {
+    every_page_fits_a_tiny_phone: (320., 568.), 100;
+    every_page_fits_a_small_phone_with_big_letters: (360., 640.), 120;
+    every_page_fits_a_usual_phone: (411., 891.), 100;
+    every_page_fits_a_phone_on_its_side: (891., 411.), 100;
+    every_page_fits_a_small_tablet: (600., 960.), 100;
+    every_page_fits_a_tablet: (800., 1280.), 120;
+    every_page_fits_a_tablet_on_its_side: (1280., 800.), 100;
+}
+
+#[gpui::test]
+fn back_closes_one_thing_at_a_time(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        super::text_input::bind_keys(cx);
+        super::shell::bind_keys(cx);
+    });
+    crate::PRETEND.set(Some((411., 891.)));
+    let (shell, _, cx) = open(cx, (Route::Home, Tab::General), false, false, (411., 891.));
+    let back = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+    };
+    let route = |cx: &mut VisualTestContext| shell.read_with(cx, |s, cx| s.model.read(cx).history.current().clone());
+    press("nav-search", cx);
+    assert_eq!(route(cx), Route::Search(String::new()));
+    press("nav-library", cx);
+    assert!(place(cx, "lib-body").is_some());
+    press("player", cx);
+    assert!(place(cx, "sheet").is_some(), "the small player opens the big one");
+    shell.update(cx, |s, cx| {
+        s.bar.update(cx, |bar, cx| {
+            bar.sleep_open = true;
+            cx.notify();
+        })
+    });
+    redraw(cx);
+    let card = place(cx, "sleep-card").expect("no sleep timer");
+    assert!(card.left() >= px(12.) && card.right() <= px(411. - 12.), "{card:?}");
+    back(cx);
+    assert!(place(cx, "sleep-card").is_none() && place(cx, "sheet").is_some(), "Back closes the sleep timer before the player");
+    back(cx);
+    assert!(place(cx, "sheet").is_none() && place(cx, "lib-body").is_some(), "first the player closes");
+    back(cx);
+    assert!(place(cx, "lib-body").is_none(), "then the library");
+    assert_eq!(route(cx), Route::Search(String::new()));
+    back(cx);
+    assert_eq!(route(cx), Route::Home, "then the page, also while the search field has the keyboard");
+}
+
+#[gpui::test]
+fn the_buttons_of_your_files_fit_a_hand(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let files = Route::Files(crate::files::ALL.into());
+    for room in [(320., 568.), (411., 891.), (600., 960.), (800., 1280.), (891., 411.)] {
+        crate::PRETEND.set(Some(room));
+        let (shell, _, cx) = open(cx, (files.clone(), Tab::General), false, false, room);
+        shell.update(cx, |s, cx| {
+            s.model.update(cx, |m, cx| {
+                m.files.list = vec![crate::files::Song { uri: "file:1".into(), ..Default::default() }];
+                m.pages.insert(files.clone(), page(crate::files::ALL, "Your files"));
+                cx.notify();
+            });
+        });
+        redraw(cx);
+        let main = place(cx, "main").expect("no main");
+        for name in ["actions", "files-add", "find"] {
+            let part = place(cx, name).unwrap_or_else(|| panic!("no {name} in {room:?}"));
+            assert!(part.left() >= main.left() + px(11.) && part.right() <= main.right() - px(11.), "{name} {part:?} sticks out of {main:?}");
+        }
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}
+
 #[gpui::test]
 fn a_scrolled_song_list_keeps_a_slim_header(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
@@ -239,9 +374,10 @@ fn the_rail_opens_the_library_and_search_takes_typing(cx: &mut TestAppContext) {
 
 fn at_step(m: &mut super::Model, step: Step) {
     let i = Step::ALL.iter().position(|&s| s == step).unwrap();
-    m.prefs = crate::store::Prefs { added_user: i > 2, connect_left: true, ..Default::default() };
-    m.setup.status = crate::setup::Status { client_id: i > 1, key: i > 3, player: i > 3, ..Default::default() };
-    m.setup.set_created(i > 0);
+    m.prefs = crate::store::Prefs { connect_left: true, ..Default::default() };
+    m.setup.status = crate::setup::Status { account: i > 0, client_id: i > 2, key: i > 3, player: i > 3, ..Default::default() };
+    m.setup.set_created(i > 1);
+    m.setup.begin();
     m.playback.health = if i > 3 { Health::Running } else { Health::NoKey };
     m.playback.signed_in = Some(i > 4);
     m.playback.logged_in = Some(false);
@@ -251,7 +387,7 @@ fn at_step(m: &mut super::Model, step: Step) {
 fn every_setup_step_fits_with_its_pictures(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
     for room in [(1100., 640.), (1280., 800.), (1920., 1080.)] {
-        for step in Step::ALL {
+        for &step in Step::ALL {
             let (shell, _, cx) = open(cx, (Route::Home, Tab::General), false, false, room);
             shell.update(cx, |s, cx| s.model.update(cx, |m, _| at_step(m, step)));
             redraw(cx);
@@ -262,7 +398,7 @@ fn every_setup_step_fits_with_its_pictures(cx: &mut TestAppContext) {
             let sides = (page.left() - main.left(), main.right() - page.right());
             assert!((sides.0 - sides.1).abs() < px(2.), "{step:?} in {room:?}: the page is in the middle, {sides:?}");
             let picture = place(cx, "setup-picture");
-            assert_eq!(picture.is_some(), step != Step::SignIn, "{step:?}");
+            assert_eq!(picture.is_some(), !matches!(step, Step::Account | Step::SignIn | Step::Connect), "{step:?}");
             if let Some(picture) = picture {
                 assert!(picture.left() > page.left() && picture.right() < page.right() - px(24.), "{step:?} in {room:?}: {picture:?} in {page:?}");
                 assert!(picture.size.width > px(400.), "{step:?} in {room:?}: too small to read, {picture:?}");
@@ -318,7 +454,7 @@ fn connecting_the_player_ends_the_setup(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn deleting_everything_goes_back_to_the_first_step(cx: &mut TestAppContext) {
+fn deleting_everything_goes_back_to_the_start(cx: &mut TestAppContext) {
     let (shell, asked, cx) = open(cx, (Route::Settings, Tab::Connection), true, true, (1280., 800.));
     shell.update(cx, |s, cx| {
         s.model.update(cx, |m, _| {
@@ -338,9 +474,49 @@ fn deleting_everything_goes_back_to_the_first_step(cx: &mut TestAppContext) {
         let m = s.model.read(cx);
         assert_eq!(m.prefs, Default::default());
         assert!(m.library.is_none() && m.me.is_none() && m.home.is_none() && m.pages.is_empty() && m.playback.item.is_none());
-        assert_eq!((m.open_step(), m.history.current()), (Some(Step::Create), &Route::Home));
+        assert_eq!((m.open_step(), m.history.current()), (Some(Step::Account), &Route::Home));
     });
+    assert!(place(cx, "welcome").is_some());
+}
+
+#[gpui::test]
+fn the_start_screen_leads_to_your_files_or_to_spotify(cx: &mut TestAppContext) {
+    let (shell, asked, cx) = open(cx, (Route::Home, Tab::General), false, false, (1280., 800.));
+    let fresh = |cx: &mut VisualTestContext| {
+        shell.update(cx, |s, cx| {
+            s.model.update(cx, |m, cx| {
+                m.forget_everything();
+                m.setup.status = Default::default();
+                cx.notify();
+            })
+        });
+        redraw(cx);
+        while asked.try_recv().is_ok() {}
+    };
+    let tell = |cx: &mut VisualTestContext, msg: Msg| {
+        shell.update(cx, |s, cx| s.model.update(cx, |m, cx| m.handle(msg, cx)));
+        shell.update(cx, |s, cx| s.model.update(cx, |m, _| m.setup.status = Default::default()));
+        redraw(cx);
+    };
+    let press = |cx: &mut VisualTestContext, name: &'static str| {
+        let at = place(cx, name).unwrap_or_else(|| panic!("no {name}")).center();
+        cx.simulate_click(at, Default::default());
+        redraw(cx);
+    };
+    fresh(cx);
+    assert!(place(cx, "welcome").is_some() && place(cx, "rail").is_none() && place(cx, "player").is_none());
+    press(cx, "welcome-without");
+    assert!(place(cx, "welcome").is_none() && place(cx, "rail").is_some() && place(cx, "player").is_some());
+    assert!(place(cx, "home-files").is_some() && place(cx, "home-liked").is_none());
+
+    fresh(cx);
+    press(cx, "welcome-sign-in");
+    assert!(std::iter::from_fn(|| asked.try_recv().ok()).any(|r| matches!(r, Request::Meet)), "the browser opens at once");
     assert!(place(cx, "setup").is_some());
+    tell(cx, Msg::Met(Ok(crate::jam::auth::Plan::Free)));
+    assert!(place(cx, "setup").is_none(), "a free account does not get the tutorial");
+    press(cx, "premium-without");
+    assert!(place(cx, "home-files").is_some());
 }
 
 fn other<V: gpui::Render>(cx: &VisualTestContext) -> Vec<VisualTestContext> {
@@ -722,6 +898,62 @@ fn the_sleep_card_opens_above_the_player(cx: &mut TestAppContext) {
         redraw(cx);
         let (card, player) = (place(cx, "sleep-card").expect("no card"), place(cx, "player").unwrap());
         assert!(card.bottom() <= player.top() + px(20.) && card.top() >= px(0.) && card.right() <= px(room.0), "{card:?} over {player:?}");
+    }
+}
+
+#[gpui::test]
+fn the_sleep_timer_takes_a_time_of_your_own(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    for room in [None, Some((411., 891.)), Some((320., 568.))] {
+        crate::PRETEND.set(room);
+        let (shell, _, cx) = open(cx, (Route::Home, Tab::General), false, room.is_some(), room.unwrap_or((1280., 800.)));
+        let (bar, model) = shell.read_with(cx, |s, _| (s.bar.clone(), s.model.clone()));
+        bar.update(cx, |b, cx| {
+            b.sleep_open = true;
+            cx.notify();
+        });
+        redraw(cx);
+        let (card, more) = (place(cx, "sleep-card").expect("no card"), place(cx, "sleep-more").expect("no button"));
+        assert!(more.right() <= card.right() && card.left() >= px(0.), "{more:?} in {card:?}");
+        press("sleep-more", cx);
+        assert_eq!(model.read_with(cx, |m, _| m.prefs.sleep_minutes), 135);
+        assert!(place(cx, "sleep-card").is_some(), "the card stays open while the time changes");
+        press("sleep-less", cx);
+        press("sleep-less", cx);
+        press("sleep-own", cx);
+        let left = model.read_with(cx, |m, cx| m.sleep_left(cx.background_executor().now()));
+        assert_eq!(left.as_deref(), Some("105 min"));
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_phone_has_settings_of_its_own(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    for room in [(320., 568.), (411., 891.), (800., 1280.), (891., 411.)] {
+        crate::PRETEND.set(Some(room));
+        let (shell, asked, cx) = open(cx, (Route::Settings, Tab::General), false, false, room);
+        let space = crate::system::Storage { songs: 1_260_000_000, saved: 48_000_000 };
+        shell.update(cx, |s, cx| s.model.update(cx, |m, cx| m.handle(Msg::Storage(space), cx)));
+        redraw(cx);
+        let main = place(cx, "main").expect("no main");
+        for name in ["set-full", "set-lit", "set-calm", "set-find", "set-clear"] {
+            let part = place(cx, name).unwrap_or_else(|| panic!("no {name} in {room:?}"));
+            assert!(part.left() >= main.left() && part.right() <= main.right() - px(16.), "{name} {part:?} sticks out of {main:?}");
+        }
+        while asked.try_recv().is_ok() {}
+        shell.update(cx, |s, cx| s.edit_prefs(cx, |p| p.save_battery = true));
+        redraw(cx);
+        assert!(cx.update(|_, cx| cx.reduce_motion()));
+        shell.update(cx, |s, cx| s.open_settings(Tab::Sound, cx));
+        redraw(cx);
+        assert!(place(cx, "set-mix").is_some() && place(cx, "set-autoplay").is_some(), "both playback settings are in one place");
+        shell.update(cx, |s, cx| s.open_settings(Tab::General, cx));
+        redraw(cx);
+        assert!(place(cx, "set-mix").is_none() && place(cx, "set-autoplay").is_none(), "and only there");
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
     }
 }
 

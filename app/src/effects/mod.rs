@@ -3,6 +3,7 @@ pub mod dsp;
 mod resample;
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(target_os = "windows", path = "windows.rs")]
+#[cfg_attr(target_os = "android", path = "android.rs")]
 mod sound;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -20,6 +21,7 @@ struct Shared {
     curve: Mutex<Curve>,
     bars: Mutex<[f32; BARS]>,
     armed: AtomicBool,
+    watched: AtomicBool,
     running: AtomicBool,
     deaf: AtomicBool,
     player: AtomicU32,
@@ -30,6 +32,7 @@ static SHARED: Shared = Shared {
     curve: Mutex::new([0.; BANDS.len()]),
     bars: Mutex::new([0.; BARS]),
     armed: AtomicBool::new(false),
+    watched: AtomicBool::new(false),
     running: AtomicBool::new(false),
     deaf: AtomicBool::new(false),
     player: AtomicU32::new(0),
@@ -44,6 +47,7 @@ fn wake() {
     SHARED.worker.get_or_init(sound::start).unpark();
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn mixed(rack: &mut Rack, sound: impl Iterator<Item = Frame>, level: f32, mut play: impl FnMut(Frame)) {
     let curve = *lock(&SHARED.curve);
     for x in sound {
@@ -53,6 +57,24 @@ fn mixed(rack: &mut Rack, sound: impl Iterator<Item = Frame>, level: f32, mut pl
 
 pub fn set(curve: Curve) {
     *lock(&SHARED.curve) = curve;
+}
+
+pub fn curve() -> Curve {
+    *lock(&SHARED.curve)
+}
+
+/// Whether the dancing bars are on the screen. Nobody works them out otherwise.
+pub fn watch(on: bool) {
+    SHARED.watched.store(on, Ordering::Relaxed);
+}
+
+pub fn watched() -> bool {
+    SHARED.watched.load(Ordering::Relaxed)
+}
+
+/// The bars of a sound this app plays itself.
+pub fn show(bars: [f32; BARS]) {
+    *lock(&SHARED.bars) = bars;
 }
 
 pub fn arm(on: bool) {

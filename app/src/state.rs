@@ -67,7 +67,12 @@ impl Playback {
     }
 
     pub fn is_this_device(&self, name: &str) -> bool {
-        name == crate::web_api::library::DEVICE_NAME || (!self.device_name.is_empty() && name == self.device_name)
+        #[cfg(target_os = "android")]
+        return crate::android::names().iter().any(|n| n == name);
+        #[cfg(not(target_os = "android"))]
+        {
+            name == crate::web_api::library::DEVICE_NAME || (!self.device_name.is_empty() && name == self.device_name)
+        }
     }
 
     pub fn playing(&self) -> bool {

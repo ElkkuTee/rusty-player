@@ -103,8 +103,25 @@ impl Shell {
         })
     }
 
+    /// Back on a phone belongs to the app whatever has the focus. If it slipped past, Android would close the window.
+    pub(super) fn take_back(cx: &mut Context<Self>) {
+        let me = cx.weak_entity();
+        cx.intercept_keystrokes(move |press, window, cx| {
+            if press.keystroke.key == "escape" {
+                cx.stop_propagation();
+                me.update(cx, |this, cx| this.dismiss(window, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog.take().is_some() || self.menu.take().is_some() || self.confirm_row.take().is_some() {
+        } else if self.bar.read(cx).sleep_open {
+            self.bar.update(cx, |bar, cx| {
+                bar.sleep_open = false;
+                cx.notify();
+            });
         } else if self.lyrics.full {
             self.read_full_screen(false, window, cx);
         } else if self.profile.open {
@@ -116,6 +133,9 @@ impl Shell {
                 m.close_devices();
                 cx.notify();
             });
+        } else if crate::mobile() && !self.go_back(cx) {
+            #[cfg(target_os = "android")]
+            crate::android::leave();
         }
         window.focus(&self.focus, cx);
         cx.notify();

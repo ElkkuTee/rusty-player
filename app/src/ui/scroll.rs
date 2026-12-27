@@ -144,6 +144,10 @@ pub fn bar(of: impl Scrolls, held: Rc<Cell<Option<Pixels>>>) -> gpui::Canvas<gpu
     canvas(
         |b, window, _| window.insert_hitbox(b, HitboxBehavior::Normal),
         move |b, hitbox, window, _| {
+            // A finger scrolls the page itself.
+            if crate::mobile() {
+                return;
+            }
             let (tall, max) = (b.size.height, of.max());
             let Some(Thumb { top, height }) = thumb(tall, of.at(), max) else { return };
             let view = window.current_view();

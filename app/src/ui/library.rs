@@ -141,10 +141,15 @@ impl Shell {
                 .on_click(cx.listener(|this, _, _, cx| this.go(Route::Liked, cx)))
         });
 
+        let files = row("lib-files", false, super::files::tile(48., 20., 13.), "Your files", crate::files::count(self.model.read(cx).files.list.len()))
+            .on_click(cx.listener(|this, _, _, cx| this.open_files(cx)));
+
         self.lib_gone.take_done();
-        let offset = usize::from(liked.is_some());
+        let offset = usize::from(liked.is_some()) + 1;
         let picked = if current == Route::Liked && liked.is_some() {
             Some(0)
+        } else if matches!(current, Route::Files(_)) {
+            Some(offset - 1)
         } else {
             rows.iter().position(|(r, ..)| r.as_ref() == Some(&current)).map(|i| self.lib_gone.slot(i) + offset)
         };
@@ -229,11 +234,12 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .when(super::room::phone(), |d| d.pb(px(super::room::floor())))
             .children(glider)
             .flex()
             .when(grid, |d| d.flex_wrap().gap(px(4.)).content_start())
             .when(!grid, |d| d.flex_col().gap(px(2.)))
-            .when(!grid, |d| d.children(liked))
+            .when(!grid, |d| d.children(liked).child(files))
             .children(items);
 
         let search_focus = self.lib_search.read(cx).focus_handle(cx);
@@ -300,19 +306,15 @@ impl Shell {
             );
 
         let body = div()
-            .w(px(LIB_W - 2.))
+            .map(|d| if super::room::phone() { d.w_full().px(px(super::room::page_x())).pt(px(super::room::top())) } else { d.w(px(LIB_W - 2.)).p(px(12.)) })
             .debug_selector(|| "lib-body".into())
             .h_full()
-            .p(px(12.))
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(header)
-            .when(signed_in, |d| {
-                d.child(chips).child(tools).child(
-                    div().relative().flex_1().min_h_0().flex().flex_col().child(super::menu::reveal(list, ("lib-view", grid as usize), 0.)),
-                )
-            });
+            .when(signed_in, |d| d.child(chips).child(tools))
+            .child(div().relative().flex_1().min_h_0().flex().flex_col().child(super::menu::reveal(list, ("lib-view", grid as usize), 0.)));
         super::menu::slide(body, "lib-in", -16., 0.).into_any_element()
     }
 
@@ -478,7 +480,8 @@ impl Shell {
             .gap(px(4.))
             .child(div().flex_none().pb(px(8.)).child(icon("moon", 26., theme::accent())))
             .child(home)
-            .when(signed_in, |d| d.child(search).child(library).child(line()).child(covers))
+            .child(search)
+            .when(signed_in, |d| d.child(library).child(line()).child(covers))
             .when(!signed_in, |d| d.child(div().flex_1()))
             .child(settings)
             .children(profile)

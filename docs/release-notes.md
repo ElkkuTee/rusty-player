@@ -1,16 +1,21 @@
-## What's new in 1.3.0
+| You have | Download this |
+|---|---|
+| Windows 10 or 11 | `Rusty-Player.exe` |
+| Android 8 and up | `Rusty-Player.apk` |
 
-* Rusty Player has its own logo
-* The app tells you if the player is connected to a different Spotify account than your library. That made wrong songs play and the skip button do nothing
-* Clicking a song tries again if Spotify doesn't answer right away, and if you click many songs fast the last one wins
-* If a skip doesn't go through, the app tries it once more
-* A playlist's cover doesn't stay on the screen anymore when you go to another page
-* Removed the Liked Songs button from the left side. Your liked songs are still in the library
-* Removed the popup for volume, mute and like keybinds. The keybinds still work
-* Your saved logins move to a new name when you open this version, so you should stay signed in
+If you already have the app, it updates itself.
 
-## How to install
+## What's new in 2.0.0
 
-Download `Rusty-Player.exe` below, put it in its own folder and open it. Windows might warn you because the file isn't signed. Click **More info** and then **Run anyway**.
+* The app works on Android now, on phones and tablets.
+* You can play your own music files, and they work offline too.
+* You can use the app without signing in to Spotify.
+* The setup is shorter and starts with signing in.
+* You can set your own time for the sleep timer.
+* The phone app can find the music on your phone by itself. You can turn that on in **Settings > General**.
 
-You need Windows 10 or 11 and Spotify Premium.
+## Good to know
+
+* If Windows warns you, click **More info** and then **Run anyway**.
+* If Android asks, let your browser install apps.
+* Spotify needs Premium, and on Android you also need the normal Spotify app.

@@ -19,7 +19,7 @@ pub(crate) const EXIT_EXPIRED: i32 = 10;
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(target_os = "windows")]
 pub(crate) const EXE_NAME: &str = "soloist.exe";
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "windows"))]
 pub(crate) const EXE_NAME: &str = "soloist";
 const PAIRED_WAIT: Duration = Duration::from_secs(10);
 /// A button pressed while the player signs in still counts for this long.
@@ -166,6 +166,9 @@ fn bind_to_app(child: &Child) {
         std::thread::spawn(move || watch.wait());
     }
 }
+
+#[cfg(target_os = "android")]
+fn bind_to_app(_: &Child) {}
 
 #[cfg(target_os = "windows")]
 fn bind_to_app(child: &Child) {
@@ -472,7 +475,7 @@ mod trouble_tests {
         runtime.block_on(async {
             let (ctl, orders) = async_channel::unbounded();
             let (out, news) = async_channel::unbounded();
-            let player = tokio::spawn(run(reqwest::Client::new(), orders, out));
+            let player = tokio::spawn(run(crate::http::client(), orders, out));
             let until = async |wanted: Health| {
                 let wait = async { while !matches!(news.recv().await.unwrap(), Update::Health(h) if h == wanted) {} };
                 tokio::time::timeout(Duration::from_secs(25), wait).await.unwrap_or_else(|_| panic!("never {wanted:?}"));

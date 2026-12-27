@@ -4,3 +4,8 @@ target/
 .superpowers/
 *.log
 /showcase/
+
+/android/.gradle/
+/android/local.properties
+*.keystore
+*.jks

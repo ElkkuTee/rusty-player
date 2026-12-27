@@ -15,22 +15,22 @@ const TAB_H: f32 = 44.;
 const TAB_GAP: f32 = 4.;
 const TABS_W: f32 = 204.;
 const TAB_W: f32 = 104.;
-const TAB_NAMED: f32 = 90.;
+const TAB_NAMED: f32 = 72.;
 const BESIDE: f32 = 760.;
 const SEGMENT_W: f32 = 72.;
 const SEGMENT_H: f32 = 32.;
 const WIDEST: f32 = 780.;
 const STEP: f32 = 5.;
 
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "macos"))]
 const START_LABEL: &str = "Open when Windows starts";
 #[cfg(target_os = "macos")]
 const START_LABEL: &str = "Open when you log in";
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "macos"))]
 const STARTUP_FAILED: &str = "Could not change the Windows startup setting";
 #[cfg(target_os = "macos")]
 const STARTUP_FAILED: &str = "Could not change the login item";
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "macos"))]
 const TRAY_LABEL: &str = "Keep running in the tray when closed";
 #[cfg(target_os = "macos")]
 const TRAY_LABEL: &str = "Keep running in the menu bar when closed";
@@ -50,7 +50,11 @@ pub enum Tab {
 
 impl Tab {
     fn all() -> impl Iterator<Item = Tab> {
-        [Tab::Look, Tab::Popups, Tab::General, Tab::Keybinds, Tab::Sound, Tab::Connection].into_iter().filter(|t| *t != Tab::Sound || crate::effects::available())
+        [Tab::Look, Tab::Popups, Tab::General, Tab::Keybinds, Tab::Sound, Tab::Connection].into_iter().filter(|t| match t {
+            Tab::Popups | Tab::Keybinds => !crate::mobile(),
+            Tab::Sound => crate::mobile() || crate::effects::available(),
+            _ => true,
+        })
     }
 
     fn look(self) -> (&'static str, &'static str) {
@@ -83,13 +87,18 @@ pub(super) fn row(name: impl Into<SharedString>) -> gpui::Div {
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(24.))
-        .child(label(name, 15., FontWeight::NORMAL, theme::text()).flex_none())
+        .gap(px(if super::room::phone() { 12. } else { 24. }))
+        .child(label(name, 15., FontWeight::NORMAL, theme::text()).map(|d| if super::room::phone() { d.min_w_0() } else { d.flex_none() }))
+}
+
+/// The space beside the rows of a card.
+pub(super) fn card_x() -> f32 {
+    if super::room::phone() { 16. } else { 24. }
 }
 
 pub(super) fn group(name: &'static str, rows: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     glass_card()
-        .px(px(24.))
+        .px(px(card_x()))
         .pt(px(16.))
         .pb(px(8.))
         .child(label(name, 17., FontWeight::BOLD, theme::text()).pb(px(4.)))
@@ -141,12 +150,13 @@ impl Shell {
         self.close_look_page(cx);
         self.model.update(cx, |m, cx| {
             m.settings_tab = tab;
+            m.space = Default::default();
             cx.notify();
         });
     }
 
     pub(super) fn switch_row(&mut self, id: &'static str, text: &'static str, on: bool, edit: Edit, cx: &mut Context<Self>) -> AnyElement {
-        row(text).child(super::switch(id, on).on_click(cx.listener(move |this, _, _, cx| this.edit_prefs(cx, edit)))).into_any_element()
+        row(text).child(super::switch(id, on).debug_selector(move || id.into()).on_click(cx.listener(move |this, _, _, cx| this.edit_prefs(cx, edit)))).into_any_element()
     }
 
     pub(super) fn pick_row<T: Copy + 'static>(&mut self, id: &'static str, text: &'static str, options: Vec<(SharedString, bool, T)>, edit: fn(&mut Prefs, T), cx: &mut Context<Self>) -> AnyElement {
@@ -260,8 +270,8 @@ impl Shell {
     fn tab_list(&self, open: Tab, across: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let at = Tab::all().position(|t| t == open).unwrap_or(0) as f32;
         let many = Tab::all().count() as f32;
-        let wide = ((self.main_w - 2. * super::pages::PAGE_X - TAB_GAP * (many - 1.)) / many).min(TAB_W);
-        let named = !across || wide >= TAB_NAMED;
+        let wide = ((self.main_w - 2. * super::room::page_x() - TAB_GAP * (many - 1.)) / many).min(TAB_W);
+        let named = !across || wide >= super::zoom::unpx(super::zoom::letters(TAB_NAMED));
         let step = if across { wide } else { TAB_H } + TAB_GAP;
         let glider = div()
             .absolute()
@@ -289,7 +299,7 @@ impl Shell {
                 .when(!named, |d| d.tooltip(super::tip(name)).child(icon(picture, 18., ink)))
                 .when(!across, |d| d.px(px(16.)).gap(px(12.)).child(icon(picture, 18., ink)))
                 .when(tab != open, |d| d.hover(|s| s.bg(theme::line())))
-                .when(named, |d| d.child(label(name, 15., FontWeight::SEMIBOLD, ink)))
+                .when(named, |d| d.child(label(name, if across { 13. } else { 15. }, FontWeight::SEMIBOLD, ink)))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_settings(tab, cx)))
         });
         div().debug_selector(|| "settings-tabs".into()).relative().flex().when(!across, |d| d.flex_col()).gap(px(TAB_GAP)).child(glider).children(tabs)
@@ -297,10 +307,7 @@ impl Shell {
 
     fn general(&mut self, p: &Prefs, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let cache = CACHES.iter().map(|&c| (format!("{} GB", c / 1024).into(), p.cache() == c, c)).collect();
-        let display = [
-            self.switch_row("set-side", "Show Now playing when a song starts", p.open_side_on_play, |p| p.open_side_on_play = !p.open_side_on_play, cx),
-            self.switch_row("set-keys", "Show shortcuts in menus", !p.hide_shortcuts, |p| p.hide_shortcuts = !p.hide_shortcuts, cx),
-        ];
+        let display = [self.switch_row("set-keys", "Show shortcuts in menus", !p.hide_shortcuts, |p| p.hide_shortcuts = !p.hide_shortcuts, cx)];
         let window = [
             self.switch_row("set-start", START_LABEL, p.start_with_windows, |p| p.start_with_windows = !p.start_with_windows, cx),
             self.switch_row("set-tray", TRAY_LABEL, p.close_to_tray, |p| p.close_to_tray = !p.close_to_tray, cx),
@@ -312,6 +319,10 @@ impl Shell {
             }
         }));
         let about = [row("Licences of the software inside").child(licences).into_any_element()];
+        if crate::mobile() {
+            let device = self.device_groups(p, cx);
+            return device.into_iter().chain([self.updates_group(p, cx), group(ABOUT, about)]).collect();
+        }
         vec![group("Display", display), group("Startup and window", window), group("Storage", storage), self.updates_group(p, cx), group(ABOUT, about)]
     }
 
@@ -320,25 +331,37 @@ impl Shell {
             let m = self.model.read(cx);
             (m.prefs.clone(), m.settings_tab)
         };
-        let autoplay = self.switch_row(
-            "set-autoplay",
-            "Autoplay similar songs",
-            !p.autoplay_off,
-            |p| {
+        // Similar songs come from Spotify.
+        let similar = self.model.read(cx).signed_in().then(|| {
+            let turn = |p: &mut Prefs| {
                 p.autoplay_off = !p.autoplay_off;
                 p.radio_asked = false;
-            },
-            cx,
-        );
+            };
+            self.switch_row("set-autoplay", "Autoplay similar songs", !p.autoplay_off, turn, cx)
+        });
         let cards = match open {
             Tab::Look => self.look_tab(&p, cx),
             Tab::Popups => self.popups_tab(&p, cx),
-            Tab::General => self.general(&p, cx).into_iter().chain((!crate::effects::available()).then(|| group("Playback", [autoplay]))).collect(),
+            Tab::General => self.general(&p, cx).into_iter().chain(similar.filter(|_| Tab::all().all(|t| t != Tab::Sound)).map(|on| group("Playback", [on]))).collect(),
             Tab::Keybinds => {
                 let show = super::setup::quiet_button("set-shortcuts", "Show").self_center().on_click(cx.listener(|this, _, window, cx| this.toggle_keys(window, cx)));
                 vec![self.keybinds_section(cx), group("Inside the app", [row("Shortcuts that work while this window is open").child(show).into_any_element()])]
             }
-            Tab::Sound => vec![self.equalizer_section(window, cx), group("Playback", [autoplay])],
+            Tab::Sound => {
+                let mix = crate::mobile().then(|| self.switch_row("set-mix", "Play with other apps", p.mix_sound, |p| p.mix_sound = !p.mix_sound, cx));
+                let playback: Vec<AnyElement> = similar.into_iter().chain(mix).collect();
+                [self.equalizer_section(window, cx)].into_iter().chain((!playback.is_empty()).then(|| group("Playback", playback))).collect()
+            }
+            Tab::Connection if self.model.read(cx).door() == super::setup::Door::App && self.model.read(cx).open_step().is_some() => {
+                let go = super::setup::button("set-spotify", "Sign in", true).self_center().on_click(cx.listener(|this, _, _, cx| {
+                    this.model.update(cx, |m, cx| {
+                        m.begin_spotify();
+                        m.go_to = Some(crate::nav::Route::Home);
+                        cx.notify();
+                    })
+                }));
+                vec![group("Spotify connection", [row("Spotify").child(go).into_any_element()])]
+            }
             Tab::Connection => {
                 let rows = [self.player_row(cx), self.connection_row(Step::ClientId, "Client ID", "Change", cx), self.connection_row(Step::Key, "Player key", "Change", cx)];
                 let delete = super::dialog::button("set-forget", "Delete everything", true)
@@ -372,7 +395,7 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(px(if across { 14. } else { 22. }))
-                    .child(label("Settings", 32., FontWeight::BOLD, theme::text()).pl(px(16.)))
+                    .child(label("Settings", 32., FontWeight::BOLD, theme::text()).when(!super::room::phone(), |d| d.pl(px(16.))))
                     .child(self.tab_list(open, across, cx)),
             )
             .child(div().debug_selector(|| "settings".into()).when(!across, |d| d.flex_1()).min_w_0().max_w(px(WIDEST)).child(super::menu::slide(cards, ("settings-cards", open as usize), 0., 8.)))

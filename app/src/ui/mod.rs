@@ -1,4 +1,4 @@
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "macos"))]
 macro_rules! command {
     () => {
         "Ctrl"
@@ -10,7 +10,7 @@ macro_rules! command {
         "Cmd"
     };
 }
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "macos"))]
 macro_rules! option {
     () => {
         "Alt"
@@ -22,7 +22,7 @@ macro_rules! option {
         "Option"
     };
 }
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "macos"))]
 macro_rules! primary {
     ($key:literal) => {
         concat!("ctrl-", $key)
@@ -38,6 +38,12 @@ macro_rules! primary {
 pub mod add;
 pub mod dialog;
 pub mod equalizer;
+mod device;
+mod files;
+mod phone;
+mod room;
+mod touch;
+mod welcome;
 mod following;
 pub mod jam;
 mod keybinds;
@@ -187,6 +193,8 @@ pub struct Model {
     lyrics: HashMap<String, crate::lyrics::Found>,
     sweeper: Option<gpui::Task<()>>,
     pub setup: setup::State,
+    pub files: files::Files,
+    space: device::Space,
     requests: async_channel::Sender<Request>,
 }
 
@@ -269,6 +277,8 @@ impl Model {
             lyrics: HashMap::new(),
             sweeper: None,
             setup: Default::default(),
+            files: Default::default(),
+            space: Default::default(),
             requests,
         }
     }
@@ -278,6 +288,10 @@ impl Model {
     }
 
     pub fn queue_add(&mut self, item: crate::queue::Held) {
+        if self.plays_files() {
+            self.send([Command::AddToQueue { uri: item.uri }]);
+            return;
+        }
         if self.jam_live() {
             self.jam_do(crate::jam::worker::Action::Add(item.uri));
             return;
@@ -287,6 +301,9 @@ impl Model {
     }
 
     pub fn feed_queue(&mut self) {
+        if self.plays_files() {
+            return;
+        }
         self.sync_queue();
         let now = now_ms();
         let duration = self.playback.duration_ms();
@@ -301,6 +318,9 @@ impl Model {
     }
 
     fn sync_queue(&mut self) {
+        if self.plays_files() {
+            return;
+        }
         let now = now_ms();
         let upcoming: Vec<&str> = self.playback.upcoming.iter().map(|q| q.item.uri.as_str()).collect();
         let skips = self.held.ready_skips(&upcoming, now);
@@ -310,6 +330,10 @@ impl Model {
 
     pub fn skip_next(&mut self) {
         self.forget_start();
+        if self.plays_files() {
+            self.send([Command::SkipNext]);
+            return;
+        }
         if self.held.is_skipping() {
             self.held.add_skips(1);
             return;
@@ -342,6 +366,9 @@ impl Model {
     }
 
     pub fn check_saved(&mut self, uri: String) {
+        if crate::files::is_file(&uri) {
+            return;
+        }
         match self.saved.get(&uri) {
             Some(&saved) => {
                 if self.playback.uri() == Some(uri.as_str()) {
@@ -354,6 +381,9 @@ impl Model {
 
     pub fn play_in(&mut self, context: Option<String>, uris: Vec<String>, track: String) {
         self.forget_start();
+        if self.play_file(context.as_deref(), &uris, &track) {
+            return;
+        }
         if self.needs_setup() {
             return;
         }
@@ -385,11 +415,14 @@ impl Model {
     /// The player knows at once whether it is the active device. The Web API can be half a minute behind.
     fn plays_here(&self) -> bool {
         let p = &self.playback;
-        p.is_active && p.health == crate::player::Health::Running && p.logged_in == Some(true)
+        !self.plays_files() && p.is_active && p.health == crate::player::Health::Running && p.logged_in == Some(true)
     }
 
     fn apply_remote(&mut self, r: Option<Remote>) {
-        let r = r.filter(|r| !self.playback.is_this_device(&r.device) && !self.plays_here());
+        if self.plays_files() {
+            return;
+        }
+        let r = r.filter(|r| crate::MOBILE || !self.playback.is_this_device(&r.device) && !self.plays_here());
         let was = self.remote.is_some();
         if let Some(r) = &r {
             let p = &mut self.playback;
@@ -540,6 +573,10 @@ impl Model {
     }
 
     pub fn load_page(&mut self, route: &Route) {
+        if matches!(route, Route::Files(_)) {
+            self.show_files(route);
+            return;
+        }
         self.page_errors.remove(route);
         if !self.pages.get(route).is_some_and(|p| p.complete) || matches!(route, Route::Liked | Route::Playlist(_)) {
             self.request(Request::LoadPage(route.clone()));
@@ -557,6 +594,9 @@ impl Model {
     }
 
     pub fn set_saved(&mut self, uri: String, now: bool) {
+        if crate::files::is_file(&uri) {
+            return;
+        }
         self.saved.insert(uri.clone(), now);
         if self.playback.uri() == Some(uri.as_str()) {
             self.playback.saved = Some(now);
@@ -829,6 +869,7 @@ impl Model {
     pub fn handle(&mut self, msg: Msg, cx: &mut Context<Self>) {
         match msg {
             Msg::Player(Update::Event(ev)) => {
+                let Some(ev) = self.spotify_event(ev) else { return };
                 let volume = self.playback.volume;
                 let tells_volume = matches!(ev, Event::PlaybackState(_) | Event::VolumeChanged { .. });
                 if let Event::Error { message } = &ev {
@@ -862,6 +903,11 @@ impl Model {
                     }
                 }
             }
+            Msg::File(event) => self.file_event(event, cx),
+            Msg::Files(list) => self.files_arrived(list),
+            Msg::FilesAdded { new, unreadable } => self.files_added(new, unreadable, cx),
+            Msg::FilesFound(new) => self.files_found(new, cx),
+            Msg::Storage(space) => self.space = device::Space::Known(space),
             Msg::Player(Update::Health(h)) => {
                 if h == crate::player::Health::Starting {
                     (self.playback.logged_in, self.playback.is_active) = (None, false);
@@ -899,7 +945,7 @@ impl Model {
                     self.library = None;
                     self.home = None;
                     self.profile = None;
-                    self.pages.clear();
+                    self.pages.retain(|route, _| matches!(route, Route::Files(_)));
                     self.saved.clear();
                     self.search = None;
                 }
@@ -995,7 +1041,7 @@ impl Model {
             Msg::Search(q, r) => self.search = Some((q, r)),
             Msg::Notice(text) => self.show_notice(text, cx),
             msg @ (Msg::UpdateChecked(_) | Msg::UpdateProgress(_) | Msg::UpdateInstalled(_)) => self.update_message(msg, cx),
-            msg @ (Msg::InstallProgress(_) | Msg::PlayerInstalled(_) | Msg::KeySaved(_) | Msg::Forgotten(_)) => {
+            msg @ (Msg::Met(_) | Msg::InstallProgress(_) | Msg::PlayerInstalled(_) | Msg::KeySaved(_) | Msg::Forgotten(_)) => {
                 match &msg {
                     Msg::KeySaved(Ok(())) => self.show_notice("Player key saved. The player starts again with it".into(), cx),
                     Msg::Forgotten(Ok(())) => self.show_notice("Everything is deleted from this PC".into(), cx),
@@ -1035,7 +1081,7 @@ pub fn art(image: Option<Arc<Image>>, size: Pixels, radius: Pixels) -> AnyElemen
     let frame = div().size(size).flex_none().rounded(radius).bg(theme::raised());
     match image {
         Some(i) => frame.child(img(i).size_full().rounded(radius).object_fit(gpui::ObjectFit::Cover)).into_any_element(),
-        None => frame.into_any_element(),
+        None => frame.flex().items_center().justify_center().child(icon("music", zoom::unpx(size) * 0.4, theme::soft().opacity(0.5))).into_any_element(),
     }
 }
 
@@ -1047,6 +1093,10 @@ pub struct Tip(gpui::SharedString);
 
 impl gpui::Render for Tip {
     fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        // A finger can't point at something without pressing it.
+        if crate::mobile() {
+            return div();
+        }
         div().px(px(10.)).py(px(5.)).rounded(px(10.)).bg(theme::selected()).child(label(self.0.clone(), 12., gpui::FontWeight::SEMIBOLD, theme::text()))
     }
 }

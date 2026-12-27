@@ -16,7 +16,7 @@ pub const KEY_URL: &str = "https://developer.spotify.com/dashboard/soloist";
 pub const PLAYER_TERMS: &str = "https://www.spotify.com/legal/end-user-agreement/";
 #[cfg(target_os = "windows")]
 const DOWNLOAD_URL: &str = "https://soloist-builds.spotifycdn.com/soloist_release_windows_x86_64.zip";
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "windows"))]
 const DOWNLOAD_URL: &str = "https://soloist-builds.spotifycdn.com/soloist_release_osx_arm64.tar.gz";
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 const KEY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -27,23 +27,27 @@ const PLAYER_BUSY: &str = "Another program is using the player. Close other Rust
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Step {
+    Account,
     Create,
     ClientId,
-    AddUser,
     Key,
     SignIn,
     Connect,
 }
 
 impl Step {
-    pub const ALL: [Step; 6] = [Step::Create, Step::ClientId, Step::AddUser, Step::Key, Step::SignIn, Step::Connect];
+    pub const ALL: &[Step] = if crate::MOBILE {
+        &[Step::Account, Step::Create, Step::ClientId, Step::SignIn]
+    } else {
+        &[Step::Account, Step::Create, Step::ClientId, Step::Key, Step::SignIn, Step::Connect]
+    };
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Status {
+    pub account: bool,
     pub created: bool,
     pub client_id: bool,
-    pub added_user: bool,
     pub player: bool,
     pub key: bool,
     pub signed_in: bool,
@@ -53,9 +57,9 @@ pub struct Status {
 impl Status {
     pub fn done(self, step: Step) -> bool {
         match step {
+            Step::Account => self.account,
             Step::Create => self.created,
             Step::ClientId => self.client_id,
-            Step::AddUser => self.added_user,
             Step::Key => self.player && self.key,
             Step::SignIn => self.signed_in,
             Step::Connect => self.connected,
@@ -63,7 +67,7 @@ impl Status {
     }
 
     pub fn open_step(self) -> Option<Step> {
-        Step::ALL.into_iter().find(|&s| !self.done(s))
+        Step::ALL.iter().copied().find(|&s| !self.done(s))
     }
 
     pub fn json(self) -> String {
@@ -78,6 +82,7 @@ impl Status {
 pub fn status() -> Status {
     let client_id = auth::client_id().is_some();
     Status {
+        account: crate::jam::auth::has_credentials(),
         client_id,
         player: soloist::find_exe().is_some(),
         key: soloist::data_dir().join("credentials").join("api_key").is_file(),
@@ -105,7 +110,7 @@ fn quiet(program: &Path) -> Command {
 fn system_tar() -> PathBuf {
     #[cfg(target_os = "windows")]
     return PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join("tar.exe");
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "windows"))]
     return PathBuf::from("/usr/bin/tar");
 }
 
@@ -313,7 +318,7 @@ fn forget_sign_ins() {
 fn install_from_cli() -> Result<String> {
     system::data_root().context("No data folder")?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let http = reqwest::Client::builder().user_agent("Rusty Player").build()?;
+    let http = crate::http::client();
     runtime.block_on(install_player(&http, |_| {}))?;
     Ok("Player installed".into())
 }
@@ -346,12 +351,12 @@ mod tests {
     #[test]
     fn the_open_step_is_the_first_one_missing() {
         let mut s = Status::default();
+        assert_eq!(s.open_step(), Some(Step::Account));
+        s.account = true;
         assert_eq!(s.open_step(), Some(Step::Create));
         s.created = true;
         assert_eq!(s.open_step(), Some(Step::ClientId));
         s.client_id = true;
-        assert_eq!(s.open_step(), Some(Step::AddUser));
-        s.added_user = true;
         assert_eq!(s.open_step(), Some(Step::Key));
         s.key = true;
         assert_eq!(s.open_step(), Some(Step::Key), "the player has to be there too");

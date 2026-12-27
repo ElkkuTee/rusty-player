@@ -10,6 +10,7 @@ use super::shell::Shell;
 use super::{icon, label, theme};
 use super::zoom::px;
 use crate::backend::Request;
+use crate::files::is_file;
 use crate::nav::Route;
 use crate::web_api::library::{Card, Track};
 
@@ -124,7 +125,7 @@ impl Shell {
         let ix = rows.ys.len();
         rows.ys.push(rows.y);
         rows.y += ITEM_H;
-        let hint = !key.is_empty() && !self.model.read(cx).prefs.hide_shortcuts;
+        let hint = !crate::mobile() && !key.is_empty() && !self.model.read(cx).prefs.hide_shortcuts;
         row(id, text)
             .gap(px(10.))
             .when(hint, |r| r.child(super::keycap(key_name(key)).ml_auto()))
@@ -245,6 +246,33 @@ impl Shell {
             }, cx);
             rows.items.push(el.into_any_element());
         }
+    }
+
+    /// A file has no playlists, likes or links, only its place in the app.
+    fn file_menu(&self, rows: &mut Rows, tracks: &[Track], cx: &mut Context<Self>) {
+        let uris: Vec<String> = tracks.iter().map(|t| t.uri.clone()).collect();
+        if self.model.read(cx).plays_files() {
+            let uris = uris.clone();
+            let el = self.item(rows, "m-queue", "Add to queue", "w", move |this, _, cx| {
+                this.model.update(cx, |m, _| m.send(uris.iter().map(|uri| crate::player::Command::AddToQueue { uri: uri.clone() })));
+                this.close_menu(cx);
+                this.drop_picks(cx);
+            }, cx);
+            rows.items.push(el.into_any_element());
+        }
+        if let [t] = tracks {
+            self.go_item(rows, "m-artist", "Go to artist", "r", t.artists.first().and_then(|a| Route::from_uri(&a.uri)), cx);
+            self.go_item(rows, "m-album", "Go to album", "d", t.album.as_ref().and_then(|a| Route::from_uri(&a.uri)), cx);
+        }
+        let el = self.item(rows, "m-remove", "Remove from Your files", "delete", move |this, _, cx| {
+            this.model.update(cx, |m, cx| {
+                m.remove_files(uris.clone());
+                cx.notify();
+            });
+            this.close_menu(cx);
+            this.drop_picks(cx);
+        }, cx);
+        rows.items.push(el.into_any_element());
     }
 
     fn track_menu(&self, rows: &mut Rows, t: &Track, adding: bool, seq: u64, cx: &mut Context<Self>) {
@@ -368,6 +396,8 @@ impl Shell {
     fn menu_rows(&self, menu: &Menu, cx: &mut Context<Self>) -> Rows {
         let mut rows = Rows { items: Vec::new(), keys: Vec::new(), ys: Vec::new(), y: 0. };
         match &menu.target {
+            Target::Track(t) if is_file(&t.uri) => self.file_menu(&mut rows, std::slice::from_ref(t), cx),
+            Target::Tracks(t) if t.iter().all(|t| is_file(&t.uri)) => self.file_menu(&mut rows, t, cx),
             Target::Track(t) => self.track_menu(&mut rows, t, menu.adding, menu.seq, cx),
             Target::Tracks(t) => self.tracks_menu(&mut rows, t, menu.adding, menu.seq, cx),
             Target::Card(c) => self.card_menu(&mut rows, c, cx),

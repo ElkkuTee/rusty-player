@@ -17,13 +17,13 @@ use crate::keybinds::Act;
 use crate::nav::Route;
 use crate::player::{Command, Health};
 use super::menu::Menu;
+use super::setup::Door;
 use super::zoom::px;
 
 pub(super) const GAP: f32 = 8.0;
 pub(super) const EDGE: f32 = 12.;
 pub(super) const RAIL_W: f32 = 68.;
-pub(super) const TOP: f32 = 56.;
-pub(super) const FLOOR: f32 = 112.;
+const STRIP: f32 = 56.;
 const PLAYER_BOTTOM: f32 = 16.;
 const MAIN_LEAST: f32 = 500.;
 pub(super) const LIB_W: f32 = 320.0;
@@ -89,6 +89,8 @@ actions!(
 const CONTEXT: &str = "Shell";
 const MAC: bool = cfg!(target_os = "macos");
 const SPECTRUM_FRAME: Duration = Duration::from_millis(33);
+/// How often a phone looks whether the equalizer is open.
+const SPECTRUM_REST: Duration = Duration::from_millis(500);
 
 pub fn bind_keys(cx: &mut gpui::App) {
     let free = Some("Shell && !TextInput && !Menu");
@@ -173,6 +175,8 @@ pub struct Shell {
     pub(super) inputs: super::setup::Inputs,
     pub(super) equalizer: super::equalizer::Equalizer,
     pub(super) binds: super::keybinds::Binds,
+    pub(super) files_shown: super::files::Shown,
+    pub(super) phone_told: Option<super::device::Told>,
 }
 
 impl Shell {
@@ -181,13 +185,18 @@ impl Shell {
         window.on_window_should_close(cx, move |window, cx| !(model.read(cx).prefs.close_to_tray && crate::tray::hide(window, cx)));
         cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
-            let copied = active.then(|| cx.read_from_clipboard().and_then(|c| c.text())).flatten();
-            if !active {
+            // Android tells the person every time an app looks at what they copied.
+            let copied = (active && !crate::MOBILE).then(|| cx.read_from_clipboard().and_then(|c| c.text())).flatten();
+            if active {
+                // The window may be a new one that knows nothing yet.
+                this.forget_told(cx);
+            } else {
                 this.stop_recording(cx);
             }
             this.model.update(cx, |m, cx| {
                 m.window_active = active;
                 if active {
+                    m.look_for_music();
                     m.refresh_setup();
                     cx.notify();
                 }
@@ -219,6 +228,9 @@ impl Shell {
         if model.read(cx).prefs.start_with_windows {
             std::thread::spawn(|| crate::system::set(true));
         }
+        if crate::mobile() {
+            Self::take_back(cx);
+        }
         let feeder = model.downgrade();
         cx.spawn(async move |_, cx| {
             loop {
@@ -227,7 +239,7 @@ impl Shell {
                     m.feed_queue();
                     m.watch_controls(cx);
                     m.watch_for_stuck_song(cx);
-                    if m.open_step().is_some() {
+                    if matches!(m.door(), Door::Setup(_)) {
                         m.refresh_setup();
                         cx.notify();
                     }
@@ -239,20 +251,23 @@ impl Shell {
         })
         .detach();
         cx.spawn(async move |this, cx| {
+            let mut wait = SPECTRUM_FRAME;
             loop {
-                cx.background_executor().timer(SPECTRUM_FRAME).await;
+                cx.background_executor().timer(wait).await;
                 let drawn = this.update(cx, |this: &mut Self, cx| {
                     this.model.update(cx, |m, cx| {
                         m.arm_effects();
                         m.watch_for_silence(cx);
                     });
-                    if this.spectrum_moves(cx) {
+                    let moves = this.spectrum_moves(cx);
+                    crate::effects::watch(moves);
+                    if moves {
                         cx.notify();
                     }
+                    moves
                 });
-                if drawn.is_err() {
-                    break;
-                }
+                let Ok(moves) = drawn else { break };
+                wait = if crate::MOBILE && !moves { SPECTRUM_REST } else { SPECTRUM_FRAME };
             }
         })
         .detach();
@@ -351,6 +366,8 @@ impl Shell {
             inputs: super::setup::Inputs::new(cx),
             equalizer: Default::default(),
             binds,
+            files_shown: Default::default(),
+            phone_told: None,
         };
         shell.match_look(cx);
         shell.settle_look();
@@ -437,6 +454,9 @@ impl Shell {
         if !matches!(route, Route::Search(_)) {
             self.search.update(cx, |s, cx| s.set_text("", cx));
         }
+        if super::room::phone() {
+            self.lib_open = false;
+        }
         self.reset_page_state(cx);
         self.model.update(cx, |m, cx| {
             if let Route::Search(q) = m.history.current().clone() {
@@ -447,7 +467,7 @@ impl Shell {
         });
     }
 
-    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+    pub(super) fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let moved = self.model.update(cx, |m, _| if forward { m.history.forward() } else { m.history.back() });
         if !moved {
             return;
@@ -471,16 +491,15 @@ impl Shell {
         self.model.update(cx, |m, cx| {
             m.play_in(context, uris, track);
             m.tell_if_waiting(cx);
-            if m.prefs.open_side_on_play && !(m.side_open && m.side_tab == super::SideTab::Playing) {
-                m.show_side(super::SideTab::Playing);
-                cx.notify();
-            }
         });
     }
 
     fn notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.model.read(cx);
         let p = &m.playback;
+        if crate::mobile() {
+            return None;
+        }
         let (title, body, action): (&str, String, Option<(SharedString, Request)>) = match &p.health {
             Health::Running | Health::Starting | Health::NotInstalled | Health::NoKey => return None,
             Health::Expired => (
@@ -620,10 +639,10 @@ impl Shell {
         let update = self.update_button(cx);
         div()
             .absolute()
-            .top_0()
+            .top(px(super::room::top() - STRIP))
             .left_0()
             .right_0()
-            .h(px(TOP - 4.))
+            .h(px(STRIP - 4.))
             .pl(px(24.))
             .pr(px(EDGE))
             .flex()
@@ -642,8 +661,8 @@ impl Shell {
             .children(arrows)
             .child(div().flex_1())
             .children(update)
-            .child(overlay)
-            .when(!MAC, |d| {
+            .when(!crate::mobile(), |d| d.child(overlay))
+            .when(!MAC && !crate::mobile(), |d| {
                 let (max, size) = if window.is_maximized() { ("win-restore", "win-max") } else { ("win-max", "win-max") };
                 d.child(control("win-min", "win-min", WindowControlArea::Min, theme::track()))
                     .child(control(size, max, WindowControlArea::Max, theme::track()))
@@ -675,9 +694,18 @@ impl Render for Shell {
             self.lib_open = false;
         }
         let drawer = |open: bool, w: f32| if open { w + EDGE } else { 0. };
-        let room = super::zoom::unpx(window.viewport_size().width) - EDGE - RAIL_W - GAP;
+        let door = self.model.read(cx).door();
+        let outside = matches!(door, Door::Welcome | Door::NeedsPremium);
+        let song = self.model.read(cx).front().is_some() && door == Door::App;
+        let space = super::room::measure(window, song, crate::mobile());
+        let phone = space.phone;
+        if crate::mobile() {
+            self.tell_phone(phone, cx);
+        }
+        let (above, right, below, left) = space.covered;
+        let room = super::zoom::unpx(window.viewport_size().width) - EDGE - RAIL_W - GAP - left - right;
         let side_open = self.model.read(cx).side_open;
-        if self.lib_open && side_open && room - drawer(true, LIB_W) - drawer(true, SIDE_W) < MAIN_LEAST {
+        if !phone && self.lib_open && side_open && room - drawer(true, LIB_W) - drawer(true, SIDE_W) < MAIN_LEAST {
             if self.side_was_open {
                 self.model.update(cx, |m, _| m.close_side());
             } else {
@@ -687,18 +715,20 @@ impl Render for Shell {
         let side_open = self.model.read(cx).side_open;
         self.side_was_open = side_open;
         let stage_w = room - drawer(self.lib_open, LIB_W);
-        self.main_w = stage_w - drawer(side_open, SIDE_W);
+        self.main_w = if phone { space.wide - left - right } else { stage_w - drawer(side_open, SIDE_W) };
         self.dates = self.main_w > super::pages::DATES_ROOM
             && self.model.read(cx).pages.get(&route_now).is_some_and(|p| p.tracks.iter().any(|t| !t.added.is_empty()));
         self.heroes.frame(&route_now, window);
         self.profile.frame();
         let notice = self.notice(cx);
         let toast = self.model.read(cx).notice.clone();
-        let step = self.model.read(cx).open_step().filter(|_| route_now != Route::Settings);
-        let (content, scrolls) = match step {
-            Some(step) => (self.setup_page(step, cx), true),
-            None if self.lyrics.full => (div().into_any_element(), false),
-            None => self.main_content(window, cx),
+        let (content, scrolls) = match door {
+            Door::Welcome => (self.welcome_page(cx), false),
+            Door::NeedsPremium => (self.needs_premium_page(cx), false),
+            Door::Setup(step) if route_now != Route::Settings => (self.setup_page(step, cx), true),
+            _ if phone && self.lib_open => (self.library_panel(window, cx), false),
+            _ if self.lyrics.full => (div().into_any_element(), false),
+            _ => self.main_content(window, cx),
         };
         let main = div()
             .id("main")
@@ -710,10 +740,10 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .occlude()
-            .children(notice.map(|n| div().flex_none().px(px(24.)).pt(px(TOP)).child(n)));
+            .children(notice.map(|n| div().flex_none().px(px(24.)).pt(px(space.top)).child(n)));
         let main = if scrolls {
             let page = div().id("main-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.main_scroll).child(super::motion::page_in(div().w_full().child(content), self.page_seq));
-            let bar = super::scroll::bar(self.main_scroll.clone(), self.bar_held.clone()).right(px(6.)).top(px(TOP)).bottom(px(FLOOR));
+            let bar = super::scroll::bar(self.main_scroll.clone(), self.bar_held.clone()).right(px(6.)).top(px(space.top)).bottom(px(space.floor));
             main.child(div().relative().flex_1().min_h_0().flex().flex_col().child(page).child(bar))
         } else {
             main.child(super::motion::page_in(div().flex_1().min_h_0().flex().flex_col().child(content), self.page_seq))
@@ -721,8 +751,11 @@ impl Render for Shell {
         let row = |bottom: f32| div().absolute().bottom(px(bottom)).left_0().right_0().flex().justify_center();
         let picks = self.picks_bar(cx);
         let picking = picks.is_some();
-        let main = main.children(picks.map(|bar| row(FLOOR).child(bar)));
-        let shelf = self.lib_shown.shows(self.lib_open).then(|| self.library_panel(window, cx));
+        let main = main.children(picks.map(|bar| row(space.floor).child(bar)));
+        if outside {
+            self.lib_open = false;
+        }
+        let shelf = (!phone && self.lib_shown.shows(self.lib_open)).then(|| self.library_panel(window, cx));
         let rail = self.rail(cx).into_any_element();
         let add_card = self.add_card(window, cx).into_any_element();
         let strip = self.top_strip(window, cx).into_any_element();
@@ -757,13 +790,25 @@ impl Render for Shell {
         .absolute()
         .size_0();
         let toast = toast.map(|t| {
-            let pill = theme::floating(div(), 22.).max_w(px(560.)).px(px(20.)).py(px(11.)).child(label(t.clone(), 14., FontWeight::MEDIUM, theme::text()));
-            row(if picking { FLOOR + 60. } else { FLOOR }).child(super::menu::reveal(pill, SharedString::from(format!("toast|{t}")), 8.))
+            let pill = theme::floating(div(), 22.).max_w(px(if phone { space.wide - 24. } else { 560. })).px(px(20.)).py(px(11.)).child(label(t.clone(), 14., FontWeight::MEDIUM, theme::text()));
+            row(if picking { space.floor + 60. } else { space.floor }).child(super::menu::reveal(pill, SharedString::from(format!("toast|{t}")), 8.))
         });
         let player_w = (stage_w * 0.855).max((stage_w - 2. * EDGE).min(880.)).min(1240.);
-        let setting_up = self.model.read(cx).open_step().is_some();
-        let player = (!setting_up).then(|| row(PLAYER_BOTTOM).child(div().debug_selector(|| "player".into()).w(px(player_w)).occlude().child(self.bar.clone())));
-        let root = div().id("root").child(blur).child(self.wheel.catch());
+        let player = (door == Door::App).then(|| row(PLAYER_BOTTOM + below).child(div().debug_selector(|| "player".into()).w(px(player_w)).occlude().child(self.bar.clone())));
+        let root = div().id("root").child(blur).child(self.wheel.catch()).child(super::touch::menus());
+        if phone {
+            let bare = door != Door::App && !(matches!(door, Door::Setup(_)) && route_now == Route::Settings);
+            let frame = self.phone_frame(main.into_any_element(), bare, toast.map(IntoElement::into_any_element), cx);
+            return self
+                .shortcuts(root, cx)
+                .size_full()
+                .text_color(theme::text())
+                .font_family(theme::font())
+                .child(frame)
+                .children(menu)
+                .children(dialog)
+                .children(self.heroes.overlay());
+        }
         self.shortcuts(root, cx)
             .size_full()
             .text_color(theme::text())
@@ -771,14 +816,16 @@ impl Render for Shell {
             .window_control_area(WindowControlArea::Drag)
             .children(full)
             .when(!reading, |d| {
-                let side = div().h_full().flex_none().pt(px(TOP)).pb(px(FLOOR)).occlude().child(self.side.clone());
+                let side = div().h_full().flex_none().pt(px(space.top)).pb(px(space.floor)).occlude().child(self.side.clone());
                 let shelf = super::library::drawer("lib-w", self.lib_open, LIB_W, shelf);
                 d.child(
                     div()
                         .relative()
                         .size_full()
                         .flex()
-                        .child(div().h_full().flex_none().py(px(EDGE)).pl(px(EDGE)).pr(px(GAP)).occlude().child(rail))
+                        .pl(px(left))
+                        .pr(px(right))
+                        .when(!outside, |d| d.child(div().h_full().flex_none().pt(px(EDGE + above)).pb(px(EDGE + below)).pl(px(EDGE)).pr(px(GAP)).occlude().child(rail)))
                         .child(
                             div()
                                 .h_full()

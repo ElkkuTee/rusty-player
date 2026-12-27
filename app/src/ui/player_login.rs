@@ -39,6 +39,9 @@ impl Model {
     }
 
     pub(super) fn tell_if_waiting(&mut self, cx: &mut Context<Self>) {
+        if self.plays_files() {
+            return;
+        }
         if self.needs_setup() {
             self.show_notice("The player needs your help first. Look at Settings > Connection".into(), cx);
         } else if self.waiting.is_some() && self.playback.other_account {

@@ -8,9 +8,9 @@ use super::text_input::{InputEvent, TextInput};
 use super::zoom::px;
 use super::{Model, icon, label, theme};
 use crate::backend::{Msg, Request};
+use crate::jam::auth::Plan;
 use crate::nav::Route;
 use crate::player::Health;
-use crate::player::soloist::DEVICE_NAME;
 use crate::setup::{self, Status, Step};
 use crate::store::Prefs;
 use crate::web_api::auth::{self, REDIRECT_URI};
@@ -18,6 +18,7 @@ use crate::web_api::auth::{self, REDIRECT_URI};
 const COPIED_FOR: Duration = Duration::from_secs(2);
 const FIELD_W: f32 = 220.;
 const ID_FIELD_W: f32 = 290.;
+const WAITING: &str = "Waiting for your browser";
 const BAD_ID: &str = "A Client ID is 32 letters and digits (0–9, a–f).";
 const BAD_KEY: &str = "That doesn't look like a player key. Use the Copy button on Spotify's key page.";
 const NO_PLAYER: &str = "The player is still downloading. Click Save again when it is done.";
@@ -35,7 +36,6 @@ struct Picture {
 const CREATE_BUTTON: Picture = Picture { path: "setup/dashboard-create.png", size: (860., 144.) };
 const CREATE_FORM: Picture = Picture { path: "setup/create-form.png", size: (830., 724.) };
 const CLIENT_ID: Picture = Picture { path: "setup/client-id.png", size: (640., 340.) };
-const ADD_USER: Picture = Picture { path: "setup/add-user.png", size: (950., 296.) };
 const KEY_BUTTON: Picture = Picture { path: "setup/dashboard-key.png", size: (860., 144.) };
 const PLAYER_KEY: Picture = Picture { path: "setup/player-key.png", size: (840., 352.) };
 const PICK_DEVICE: Picture = Picture { path: "setup/pick-device.png", size: (900., 268.) };
@@ -70,10 +70,28 @@ pub struct State {
     pub signing_in: bool,
     copied: bool,
     created: bool,
+    begun: bool,
+    free: bool,
+    unsure: bool,
+    account_error: Option<String>,
     pub(super) shown: Option<Step>,
 }
 
+/// What someone sees when they open the app.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Door {
+    Welcome,
+    Setup(Step),
+    NeedsPremium,
+    App,
+}
+
 impl State {
+    #[cfg(test)]
+    pub(super) fn begin(&mut self) {
+        self.begun = true;
+    }
+
     #[cfg(test)]
     pub(super) fn set_created(&mut self, created: bool) {
         self.created = created;
@@ -100,7 +118,7 @@ impl Model {
         let mut s = self.setup.status;
         s.signed_in = self.playback.signed_in != Some(false);
         s.created = s.client_id || self.setup.created;
-        s.added_user = self.prefs.added_user || s.signed_in;
+        s.account = s.account || s.signed_in;
         s.connected = self.playback.logged_in == Some(true) || (s.signed_in && !self.prefs.connect_left);
         match self.playback.health {
             Health::NotInstalled => s.player = false,
@@ -115,8 +133,60 @@ impl Model {
         self.steps().open_step()
     }
 
+    pub(super) fn door(&self) -> Door {
+        let begun = self.setup.begun || self.setup.status.account || self.setup.status.client_id;
+        match self.open_step() {
+            None => Door::App,
+            Some(_) if self.prefs.without_spotify => Door::App,
+            Some(_) if self.setup.free => Door::NeedsPremium,
+            Some(step) if begun => Door::Setup(step),
+            Some(_) => Door::Welcome,
+        }
+    }
+
+    /// Opens the tutorial, and the browser with it when nobody has signed in yet.
+    pub(super) fn begin_spotify(&mut self) {
+        self.setup.begun = true;
+        self.setup.free = false;
+        if self.prefs.without_spotify {
+            self.prefs.without_spotify = false;
+            self.prefs.save();
+        }
+        self.refresh_setup();
+        if self.open_step() == Some(Step::Account) {
+            self.meet();
+        }
+    }
+
+    pub(super) fn go_without_spotify(&mut self) {
+        self.setup.begun = false;
+        self.setup.free = false;
+        self.prefs.without_spotify = true;
+        self.prefs.save();
+        self.go_to = Some(Route::Home);
+    }
+
+    /// Someone who made their app before signs in once for everything.
+    fn meet(&mut self) {
+        if self.setup.status.client_id {
+            self.sign_in();
+            return;
+        }
+        self.setup.signing_in = true;
+        self.setup.unsure = false;
+        self.setup.account_error = None;
+        self.request(Request::Meet);
+    }
+
+    fn met(&mut self, met: Result<Plan, String>) {
+        self.setup.signing_in = false;
+        self.setup.unsure = met == Ok(Plan::Unknown);
+        self.setup.free = met == Ok(Plan::Free);
+        self.setup.account_error = met.err();
+        self.setup.status = setup::status();
+    }
+
     pub(super) fn signed_in_by_hand(&mut self) {
-        self.prefs.added_user = true;
         self.prefs.connect_left = self.playback.logged_in != Some(true);
         self.prefs.save();
     }
@@ -126,12 +196,6 @@ impl Model {
             self.prefs.connect_left = false;
             self.prefs.save();
         }
-    }
-
-    fn user_added(&mut self) {
-        self.prefs.added_user = true;
-        self.prefs.save();
-        self.setup.editing = None;
     }
 
     pub(super) fn forget_everything(&mut self) {
@@ -159,7 +223,7 @@ impl Model {
         }
         let had_player = self.setup.status.player;
         self.setup.status = setup::status();
-        if !self.setup.status.player && self.setup.install_error.is_none() && !crate::web_api::offline() {
+        if !crate::MOBILE && matches!(self.door(), Door::Setup(_)) && !self.setup.status.player && self.setup.install_error.is_none() && !crate::web_api::offline() {
             self.install_player();
         }
         if !had_player && self.setup.status.player && self.playback.health == Health::NotInstalled {
@@ -194,8 +258,6 @@ impl Model {
         self.setup.id_error = false;
         self.setup.editing = None;
         if setup::set_client_id(&mut self.prefs, id) {
-            self.prefs.added_user = false;
-            self.prefs.save();
             self.playback.signed_in = Some(false);
             self.playback.auth_error = None;
             self.request(Request::ClientIdChanged);
@@ -232,6 +294,7 @@ impl Model {
 
     pub fn setup_message(&mut self, msg: Msg) {
         match msg {
+            Msg::Met(met) => self.met(met),
             Msg::InstallProgress(done) => self.setup.installing = self.setup.installing.map(|_| done),
             Msg::PlayerInstalled(res) => {
                 self.setup.installing = None;
@@ -337,11 +400,11 @@ fn link(id: &'static str, text: &'static str, url: &'static str) -> Stateful<gpu
 
 fn title(step: Step) -> &'static str {
     match step {
-        Step::Create => "Create your Spotify app",
+        Step::Account => "Sign in with Spotify",
+        Step::Create => "Make your Spotify app",
         Step::ClientId => "Copy your Client ID",
-        Step::AddUser => "Add yourself as a user",
         Step::Key => "Add your player key",
-        Step::SignIn => "Sign in",
+        Step::SignIn => "Allow access",
         Step::Connect => "Connect the player",
     }
 }
@@ -462,62 +525,67 @@ impl Shell {
         let body = div().flex().flex_col().gap(px(14.));
         let dashboard = button("setup-dashboard", "Open Spotify dashboard", step == Step::Create).on_click(|_, _, cx| cx.open_url(setup::DASHBOARD_URL));
         match step {
+            Step::Account => {
+                let state = &self.model.read(cx).setup;
+                let (waiting, unsure) = (state.signing_in, state.unsure);
+                let failed = state.account_error.clone().or(self.model.read(cx).playback.auth_error.clone());
+                if unsure {
+                    let answer = |id: &'static str, text: &'static str, yes: bool, cx: &mut Context<Self>| {
+                        button(id, text, yes).on_click(cx.listener(move |this, _, _, cx| this.edit_setup(cx, |m| {
+                            (m.setup.unsure, m.setup.signing_in) = (false, true);
+                            m.request(Request::HasPremium(yes));
+                        })))
+                    };
+                    let answers = div().flex().gap(px(10.)).child(answer("setup-premium", "Yes", true, cx)).child(answer("setup-free", "No", false, cx));
+                    return body.child(hint("Do you have Spotify Premium?")).child(answers);
+                }
+                let go = button("setup-account", if waiting { WAITING } else { "Sign in with Spotify" }, true)
+                    .on_click(cx.listener(|this, _, _, cx| this.edit_setup(cx, Model::meet)));
+                body.child(go).children(failed.map(error))
+            }
             Step::Create => {
                 let (copied, created) = (self.model.read(cx).setup.copied, self.model.read(cx).steps().created);
                 let next = button("setup-created", "I clicked Save", true).on_click(cx.listener(|this, _, _, cx| this.edit_setup(cx, |m| m.setup.created = true)));
                 body.child(dashboard)
-                    .child(point(1, "Log in with your Spotify account and click Create app."))
+                    .child(point(1, "Click Create app."))
                     .child(picture(&CREATE_BUTTON, room))
-                    .child(point(2, "Type any name and description. Leave Website empty."))
-                    .child(point(3, "Copy this address, paste it into Redirect URI and click Add."))
+                    .child(point(2, "Type any name and description."))
+                    .child(point(3, "Paste this address into Redirect URI and click Add."))
                     .child(self.uri_row(copied, cx))
-                    .child(point(4, "Check that the address now shows above the box."))
-                    .child(point(5, "Tick the box to agree to Spotify's terms."))
+                    .child(point(4, "Check that it shows above the box."))
+                    .child(point(5, "Agree to the terms."))
                     .child(point(6, "Click Save."))
                     .child(picture(&CREATE_FORM, room))
                     .when(!created, |d| d.child(next))
             }
             Step::ClientId => body
-                .child(point(1, "Spotify now shows your app. Click the copy icon next to Client ID."))
+                .child(point(1, "Copy the Client ID from your new app."))
                 .child(picture(&CLIENT_ID, room))
-                .child(point(2, "Paste it here. You never need the Client secret."))
+                .child(point(2, "Paste it here."))
                 .child(self.id_field(cx)),
-            Step::AddUser => {
-                let added = self.model.read(cx).steps().added_user;
-                let next = button("setup-added", "I added myself", true).on_click(cx.listener(|this, _, _, cx| this.edit_setup(cx, Model::user_added)));
-                body.child(point(1, "On the same page, click User Management."))
-                    .child(point(2, "Type your name and the email of your Spotify account."))
-                    .child(point(3, "Click Add user."))
-                    .child(picture(&ADD_USER, room))
-                    .when(!added, |d| d.child(next))
-            }
             Step::Key => body
                 .child(dashboard)
-                .child(point(1, "Go back to the dashboard and click Spotify Soloist API Key."))
+                .child(point(1, "Click Spotify Soloist API Key."))
                 .child(picture(&KEY_BUTTON, room))
-                .child(point(2, "Create a key if you don't have one yet, then click Copy."))
+                .child(point(2, "Create a key if there is none, and copy it."))
                 .child(picture(&PLAYER_KEY, room))
-                .child(point(3, "Paste it here. Keep the key to yourself, like a password."))
+                .child(point(3, "Paste it here."))
                 .child(self.key_field(cx))
                 .child(self.player_download(cx)),
             Step::SignIn => {
                 let waiting = self.model.read(cx).setup.signing_in;
                 let failed = self.model.read(cx).playback.auth_error.clone();
-                let go = button("setup-sign-in", if waiting { "Waiting for your browser" } else { "Sign in with Spotify" }, true)
+                let go = button("setup-sign-in", if waiting { WAITING } else { "Allow" }, true)
                     .on_click(cx.listener(|this, _, _, cx| this.edit_setup(cx, Model::sign_in)));
-                body.child(hint("This opens Spotify in your browser. Use the same account and agree. It may ask twice."))
-                    .child(go)
-                    .children(failed.map(|why| {
-                        div().flex().flex_col().gap(px(4.)).child(error(why)).child(hint("Check that the email you added in step 3 belongs to this Spotify account."))
-                    }))
+                body.child(hint("Lets your new app show your library.")).child(go).children(failed.map(error))
             }
+            Step::Connect if !self.model.read(cx).playback.pairing_ended => body.child(hint("Connecting by itself…")),
             Step::Connect => {
                 let skip = quiet_button("setup-skip", "Skip for now").on_click(cx.listener(|this, _, _, cx| this.edit_setup(cx, Model::connect_done)));
-                body.child(hint("Open the normal Spotify app with the same account, on this PC or on a phone in the same Wi-Fi."))
-                    .child(point(1, "Click the devices icon near the volume and pick Rusty Player."))
-                    .child(point(2, "Rusty Player moves to the top. You can close the normal Spotify app."))
+                body.child(hint("Open the normal Spotify app with the same account."))
+                    .child(point(1, "Click the devices icon and pick Rusty Player."))
+                    .child(point(2, "Rusty Player moves to the top, and you are done."))
                     .child(picture(&PICK_DEVICE, room))
-                    .child(hint("This step finishes by itself, and you only do it once. If Windows asks about network access, click Allow."))
                     .child(skip)
             }
         }
@@ -543,12 +611,13 @@ impl Shell {
         let at = Step::ALL.iter().position(|&s| s == open).unwrap_or(0);
         let room = self.main_w.min(PAGE_W) - PAGE_SIDES - 2. * CARD_PAD - INDENT;
         let cards: Vec<AnyElement> = Step::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .enumerate()
             .map(|(i, step)| {
                 let current = step == open;
                 let done = !current && (i < at || steps.done(step));
-                let again = done && !matches!(step, Step::SignIn | Step::Connect);
+                let again = done && !matches!(step, Step::Account | Step::SignIn | Step::Connect);
                 let reopened = again && editing == Some(step);
                 let badge = div()
                     .size(px(28.))
@@ -584,7 +653,16 @@ impl Shell {
                 div().flex().flex_col().px(px(CARD_PAD)).py(px(10.)).rounded(px(24.)).bg(theme::card()).child(head).children(body).into_any_element()
             })
             .collect();
-        let intro = "You need Spotify Premium. Follow the pink numbers: they match the pictures. You only do this once.";
+        let without = quiet_button("setup-without", "Continue without Spotify").self_center().on_click(cx.listener(|this, _, _, cx| this.edit_setup(cx, Model::go_without_spotify)));
+        let head = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .pb(px(8.))
+            .child(label("Set up Spotify", 32., FontWeight::BOLD, theme::text()))
+            .child(without);
         div()
             .debug_selector(|| "setup".into())
             .flex()
@@ -594,10 +672,9 @@ impl Shell {
             .max_w(px(PAGE_W))
             .mx_auto()
             .px(px(PAGE_SIDES / 2.))
-            .pt(px(super::shell::TOP))
-            .pb(px(super::shell::FLOOR + 20.))
-            .child(label(format!("Set up {DEVICE_NAME}"), 32., FontWeight::BOLD, theme::text()))
-            .child(hint(intro).pb(px(8.)))
+            .pt(px(super::room::top()))
+            .pb(px(super::room::floor() + 20.))
+            .child(head)
             .children(cards)
             .into_any_element()
     }
@@ -628,7 +705,7 @@ mod tests {
 
     #[test]
     fn every_picture_is_inside_the_app_in_the_size_it_is_shown() {
-        for shown in [CREATE_BUTTON, CREATE_FORM, CLIENT_ID, ADD_USER, KEY_BUTTON, PLAYER_KEY, PICK_DEVICE] {
+        for shown in [CREATE_BUTTON, CREATE_FORM, CLIENT_ID, KEY_BUTTON, PLAYER_KEY, PICK_DEVICE] {
             let bytes = crate::assets::Assets.load(shown.path).unwrap().expect(shown.path);
             let side = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as f32;
             assert_eq!((side(16), side(20)), shown.size, "{}", shown.path);

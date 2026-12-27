@@ -20,6 +20,9 @@ fn fits(at: &Placed, screens: &[Bounds<Pixels>]) -> Option<(usize, Bounds<Pixels
 }
 
 pub fn last_place(cx: &App) -> (WindowBounds, Option<DisplayId>) {
+    if let Some((wide, tall)) = crate::pretend().filter(|_| crate::mobile()) {
+        return (WindowBounds::Windowed(Bounds::centered(None, size(px(wide), px(tall)), cx)), None);
+    }
     let displays = cx.displays();
     let screens: Vec<_> = displays.iter().map(|d| d.bounds()).collect();
     let last = Prefs::load().window_at.and_then(|at| Some((fits(&at, &screens)?, at.full)));
@@ -53,6 +56,9 @@ impl Stage {
     }
 
     fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::mobile() {
+            return;
+        }
         let (bounds, full) = match window.window_bounds() {
             WindowBounds::Windowed(b) => (b, false),
             WindowBounds::Maximized(b) => (b, true),

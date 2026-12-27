@@ -8,8 +8,15 @@ use crate::player::Command;
 use crate::player::soloist::Control;
 use crate::web_api::{ApiError, NotListed, WebApi};
 
-const WAITS: [Duration; 3] = [Duration::from_millis(300), Duration::from_millis(900), Duration::from_millis(2000)];
+/// The Spotify app on a phone may have to start first.
+const WAITS: [Duration; 3] = if crate::MOBILE {
+    [Duration::from_millis(1500), Duration::from_millis(2500), Duration::from_millis(4000)]
+} else {
+    [Duration::from_millis(300), Duration::from_millis(900), Duration::from_millis(2000)]
+};
 const GIVE_UP: Duration = Duration::from_secs(12);
+
+pub const WAKE_SPOTIFY: &str = "Open the Spotify app on this phone once, then try again";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Order {
@@ -97,6 +104,7 @@ pub trait Door: Send + Sync {
 
 pub struct Spotify {
     pub api: WebApi,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub player: async_channel::Sender<Control>,
 }
 
@@ -109,6 +117,11 @@ impl Door for Spotify {
     }
 
     async fn wake(&self) {
+        #[cfg(target_os = "android")]
+        if !crate::android::wake_spotify() {
+            log::warn!("Spotify is not on this phone");
+        }
+        #[cfg(not(target_os = "android"))]
         let _ = self.player.send(Control::Send(Command::Activate)).await;
     }
 }
@@ -171,6 +184,8 @@ pub async fn run(door: impl Door, orders: async_channel::Receiver<Order>, player
                 let mut text = None;
                 if !order.here {
                     text = Some(format!("The other device did not start it: {}", no.why()));
+                } else if crate::MOBILE {
+                    text = Some(if no == No::Device { WAKE_SPOTIFY.into() } else { format!("The song did not start: {}", no.why()) });
                 } else {
                     if let Some(uri) = order.alone() {
                         let _ = player.send(Control::Send(Command::Play { uri: Some(uri) })).await;

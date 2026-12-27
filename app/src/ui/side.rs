@@ -84,7 +84,16 @@ pub struct Side {
     held_rows: Rc<RefCell<Vec<Pixels>>>,
 }
 
-const ART: f32 = 302.;
+/// As wide as the card, or as the phone lets it be with the buttons below it.
+fn art_w() -> f32 {
+    let room = super::room::now();
+    if room.phone { (room.wide - 40.).min(room.tall * if room.side_by_side { 0.5 } else { 0.42 }) } else { 302. }
+}
+
+fn side_w() -> f32 {
+    let room = super::room::now();
+    if room.phone { room.wide - 40. } else { SIDE_W }
+}
 
 impl Side {
     pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
@@ -124,7 +133,7 @@ impl Side {
                 (name.into(), pick)
             })
             .collect();
-        div().flex_1().p(px(4.)).rounded_full().bg(theme::well()).child(super::pills::pills("side-tabs", items, at, 0., false, Some(SIDE_W - 86.), window))
+        div().flex_1().p(px(4.)).rounded_full().bg(theme::well()).child(super::pills::pills("side-tabs", items, at, 0., false, Some(side_w() - 86.), window))
     }
 
     fn close_button(id: &'static str, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -143,12 +152,15 @@ impl Side {
         };
         let cover = self.model.update(cx, |m, _| m.cover(item.cover("large")));
         let close = Self::close_button("side-close-art", cx).bg(theme::bar());
+        let phone = super::room::phone();
         let picture = div()
             .relative()
             .flex_none()
             .group("side-art")
-            .child(art(cover, px(ART), px(22.)))
-            .child(div().absolute().top(px(10.)).right(px(10.)).opacity(0.).group_hover("side-art", |s| s.opacity(1.)).child(close));
+            .when(phone, |d| d.children(self.glow(18., 14., cx)))
+            .child(art(cover, px(art_w()), px(22.)))
+            .child(div().absolute().top(px(10.)).right(px(10.)).when(!phone, |d| d.opacity(0.).group_hover("side-art", |s| s.opacity(1.))).child(close));
+        let picture = if phone { div().flex_1().flex().items_center().justify_center().child(picture) } else { picture };
         let words = div()
             .px(px(4.))
             .pt(px(8.))
@@ -159,8 +171,22 @@ impl Side {
             .child(label(item.name().to_owned(), 24., FontWeight::BOLD, theme::text()).line_height(gpui::relative(1.2)))
             .child(label(item.artists(), 15., FontWeight::NORMAL, theme::soft()));
         let mut out = vec![picture.into_any_element(), words.into_any_element()];
-        out.extend(self.queue_sections(Some(4), cx));
+        if !phone {
+            out.extend(self.queue_sections(Some(4), cx));
+        }
         out
+    }
+
+    /// The light of the cover's own colour behind it.
+    fn glow(&self, top: f32, left: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.model.read(cx).front()?;
+        let tint = self.model.update(cx, |m, cx| {
+            let url = m.front().and_then(|i| i.cover("large")).map(str::to_owned);
+            m.tint(url.as_deref(), cx)
+        });
+        Some(super::motion::blend("side-glow", tint.unwrap_or(theme::selected()), move |colour| {
+            div().absolute().top(px(top)).left(px(left)).size(px(art_w() - 28.)).rounded(px(40.)).shadow(vec![theme::glow(colour, 0.5, 46.)]).into_any_element()
+        }).into_any_element())
     }
 
     fn remove_held(&mut self, row: usize, cx: &mut Context<Self>) {
@@ -278,6 +304,7 @@ impl Side {
                 }
                 let name = match (title, &context) {
                     ("Next from", Some(c)) => format!("Next from: {c}"),
+                    ("Next from", None) => "Next up".to_owned(),
                     (t, _) => t.to_owned(),
                 };
                 for q in list {
@@ -329,7 +356,7 @@ impl Side {
             )
             .children(devices.into_iter().enumerate().map(|(i, d)| {
                 let target = d.id.clone();
-                let name = if playback.is_this_device(&d.name) { "This computer".to_owned() } else { d.name.clone() };
+                let name = if playback.is_this_device(&d.name) { if crate::mobile() { "This phone" } else { "This computer" }.to_owned() } else { d.name.clone() };
                 div()
                     .id(("device", i))
                     .h(px(DEV_ROW))
@@ -395,6 +422,9 @@ impl Side {
     }
 }
 
+/// How far the light around the cover may reach past the player on a phone.
+const GLOW_ROOM: f32 = 20.;
+
 impl Side {
     fn card(&mut self, tab: SideTab, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let body = match tab {
@@ -409,25 +439,18 @@ impl Side {
             }
             SideTab::Recent => self.recent(cx),
         };
+        let phone = super::room::phone();
         let head = (tab != SideTab::Playing)
             .then(|| div().relative().flex_none().flex().items_center().gap(px(8.)).child(self.tabs(window, cx)).child(Self::close_button("side-close", cx)));
-        let glow = (tab == SideTab::Playing && self.model.read(cx).front().is_some()).then(|| {
-            let tint = self.model.update(cx, |m, cx| {
-                let url = m.front().and_then(|i| i.cover("large")).map(str::to_owned);
-                m.tint(url.as_deref(), cx)
-            });
-            super::motion::blend("side-glow", tint.unwrap_or(theme::selected()), |colour| {
-                div().absolute().top(px(36.)).left(px(30.)).size(px(ART - 28.)).rounded(px(40.)).shadow(vec![theme::glow(colour, 0.5, 46.)]).into_any_element()
-            })
-        });
-        let list = div().id("side-body").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(8.)).children(body);
+        let glow = if tab == SideTab::Playing && !phone { self.glow(36., 30., cx) } else { None };
+        let list = div().id("side-body").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(8.)).when(phone, |d| d.mx(px(-GLOW_ROOM)).px(px(GLOW_ROOM))).children(body);
         let list = div().relative().flex_1().min_h_0().flex().flex_col().child(list);
         div()
             .relative()
-            .w(px(SIDE_W - 2.))
+            .map(|d| if phone { d.w_full() } else { d.w(px(SIDE_W - 2.)) })
             .debug_selector(|| "side-body".into())
             .h_full()
-            .p(px(16.))
+            .when(!phone, |d| d.p(px(16.)))
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -454,12 +477,16 @@ impl Render for Side {
             self.last_tab = tab;
         }
         let card = self.shown.shows(open).then(|| self.card(tab, window, cx));
+        if super::room::phone() {
+            return div().size_full().flex().flex_col().child(div().flex_1().min_h_0().children(card)).child(self.devices(cx)).into_any_element();
+        }
         div()
             .h_full()
             .flex()
             .flex_col()
             .child(div().flex_1().min_h_0().child(super::library::drawer("side-w", open, SIDE_W, card)))
             .child(div().w_0().min_w_full().flex_none().when(open, |d| d.pr(px(EDGE))).flex().flex_col().child(self.devices(cx)))
+            .into_any_element()
     }
 }
 

@@ -1,5 +1,6 @@
 #[cfg_attr(target_os = "macos", path = "system/macos.rs")]
 #[cfg_attr(target_os = "windows", path = "system/windows.rs")]
+#[cfg_attr(target_os = "android", path = "system/android.rs")]
 mod os;
 
 pub use os::{listening_ports, screen_is_taken, set};
@@ -34,6 +35,35 @@ pub fn show_licences(cx: &gpui::App) -> std::io::Result<()> {
     std::fs::write(&file, include_str!("../assets/licences.txt"))?;
     cx.open_with_system(&file);
     Ok(())
+}
+
+/// What the app keeps on the phone, in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Storage {
+    /// Copies of the songs that were added.
+    pub songs: u64,
+    /// Covers and pages, which come back by themselves.
+    pub saved: u64,
+}
+
+fn bytes_in(dir: &Path) -> u64 {
+    let inside = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    inside.filter_map(|e| Some((e.metadata().ok()?, e.path()))).map(|(m, path)| if m.is_dir() { bytes_in(&path) } else { m.len() }).sum()
+}
+
+fn saved_dirs() -> [Option<PathBuf>; 2] {
+    [crate::files::covers_dir(), crate::cache::dir()]
+}
+
+pub fn storage() -> Storage {
+    let all = |dirs: &[Option<PathBuf>]| dirs.iter().flatten().map(|d| bytes_in(d)).sum();
+    Storage { songs: all(&[crate::files::music_dir()]), saved: all(&saved_dirs()) }
+}
+
+pub fn clear_saved() {
+    for dir in saved_dirs().iter().flatten() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 fn move_old_data(root: &Path) -> bool {

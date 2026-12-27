@@ -56,7 +56,7 @@ impl Model {
         let (at, long) = (p.position_at(now_ms()), p.duration_ms());
         let ended = long > 0. && at >= long;
         let stands = p.status == Status::Buffering || p.status == Status::Playing && ended;
-        let waiting = self.remote.is_none() && p.health == Health::Running && p.is_active && stands;
+        let waiting = !self.plays_files() && self.remote.is_none() && p.health == Health::Running && p.is_active && stands;
         let may_restart = !self.jam_live();
         match self.stuck.step(waiting, may_restart, Instant::now()) {
             Some(Step::Restart) => {

@@ -91,9 +91,25 @@ fn picked(tile: gpui::Stateful<gpui::Div>, on: bool) -> gpui::Stateful<gpui::Div
     tile.border_2().border_color(if on { theme::accent() } else { theme::accent().opacity(0.) })
 }
 
+const TILE_GAP: f32 = 12.;
+/// The frame around a picked tile, on both sides.
+const TILE_FRAME: f32 = 10.;
+
+/// On a phone the tiles share the whole width, two of them at least.
+fn tile_w() -> f32 {
+    let room = super::room::now();
+    if !room.phone {
+        return TILE_W;
+    }
+    let (_, right, _, left) = room.covered;
+    let wide = room.wide - left - right - 2. * (room.page_x + super::settings::card_x()) - 2.;
+    let beside = ((wide + TILE_GAP) / (TILE_W + TILE_FRAME + TILE_GAP)).floor().max(2.);
+    ((wide + TILE_GAP) / beside - TILE_GAP - TILE_FRAME).floor()
+}
+
 fn tile(id: (&'static str, usize), name: &'static str, on: bool, face: AnyElement) -> gpui::Stateful<gpui::Div> {
     let frame = picked(div().id((id.0, id.1 + 100)), on).p(px(3.)).rounded(px(TILE_R + 5.)).child(
-        div().relative().w(px(TILE_W)).h(px(TILE_H)).rounded(px(TILE_R)).overflow_hidden().shadow(vec![theme::rim(0.2)]).child(face),
+        div().relative().w(px(tile_w())).h(px(TILE_H)).rounded(px(TILE_R)).overflow_hidden().shadow(vec![theme::rim(0.2)]).child(face),
     );
     div()
         .id(id)
@@ -110,11 +126,12 @@ fn swatch(theme: Theme, cover: Option<Rgba>) -> AnyElement {
     let p = theme::palette(theme, cover);
     let sky = gpui::linear_gradient(200., gpui::linear_color_stop(p.glow_near, 0.), gpui::linear_color_stop(p.sky_low, 0.9));
     let line = |wide: f32, colour: Rgba| div().w(px(wide)).h(px(5.)).rounded(px(2.5)).bg(colour);
+    let wide = (tile_w() - 50.).min(74.);
     let glass = div()
         .absolute()
         .left(px(10.))
         .bottom(px(10.))
-        .w(px(74.))
+        .w(px(wide))
         .h(px(34.))
         .px(px(9.))
         .flex()
@@ -124,8 +141,8 @@ fn swatch(theme: Theme, cover: Option<Rgba>) -> AnyElement {
         .rounded(px(11.))
         .bg(p.liquid_top)
         .shadow(vec![theme::rim(0.2)])
-        .child(line(44., p.text))
-        .child(line(30., p.text_2));
+        .child(line(wide - 30., p.text))
+        .child(line(wide - 44., p.text_2));
     let dot = div().absolute().right(px(12.)).bottom(px(14.)).size(px(24.)).rounded_full().bg(p.accent).shadow(vec![theme::glow(p.accent, 0.35, 12.)]);
     let note = (theme == Theme::Song).then(|| div().absolute().right(px(17.)).bottom(px(19.)).child(icon("disc", 14., p.on_accent)));
     div().size_full().bg(sky).child(glass).child(dot).children(note).into_any_element()
@@ -358,7 +375,7 @@ impl Shell {
         let tiles = Theme::ALL.iter().enumerate().map(|(i, &t)| {
             tile(("theme", i), t.name(), look.theme == t, swatch(t, cover)).on_click(cx.listener(move |this, _, _, cx| this.pick_look(cx, |l| l.theme = t)))
         });
-        div().flex().flex_wrap().gap(px(12.)).pt(px(6.)).pb(px(14.)).children(tiles).into_any_element()
+        div().flex().flex_wrap().gap(px(TILE_GAP)).pt(px(6.)).pb(px(14.)).children(tiles).into_any_element()
     }
 
     fn backdrops(&mut self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
@@ -373,7 +390,7 @@ impl Shell {
             };
             tile(("backdrop", i), b.name(), look.backdrop == b, face).on_click(cx.listener(move |this, _, _, cx| this.pick_backdrop(b, cx)))
         });
-        div().flex().flex_wrap().gap(px(12.)).pt(px(6.)).pb(px(10.)).children(tiles).into_any_element()
+        div().flex().flex_wrap().gap(px(TILE_GAP)).pt(px(6.)).pb(px(10.)).children(tiles).into_any_element()
     }
 
     fn picture_row(&mut self, name: String, cx: &mut Context<Self>) -> AnyElement {

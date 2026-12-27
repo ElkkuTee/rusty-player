@@ -102,6 +102,9 @@ pub(super) fn follow(model: &Entity<Model>, cx: &mut App) {
 }
 
 fn match_switch(model: Entity<Model>, cx: &mut App) {
+    if crate::mobile() {
+        return;
+    }
     let (wanted, shown) = (model.read(cx).prefs.overlay, model.read(cx).overlay_shown);
     if wanted && !shown {
         model.update(cx, |m, _| m.overlay_shown = true);
@@ -512,7 +515,7 @@ pub(super) mod native {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "windows"))]
 pub(super) mod native {
     use gpui::{App, Bounds, Pixels, Size, Window};
 

@@ -102,7 +102,7 @@ pub struct Cached<T> {
     pub fresh: bool,
 }
 
-fn dir() -> Option<PathBuf> {
+pub fn dir() -> Option<PathBuf> {
     crate::system::app_dir().map(|d| d.join("cache"))
 }
 
@@ -126,7 +126,7 @@ pub fn page_key(route: &Route) -> Option<String> {
         Route::Album(id) => ("album", id.as_str()),
         Route::Artist(id) => ("artist", id.as_str()),
         Route::Show(id) => ("show", id.as_str()),
-        Route::Home | Route::Search(_) | Route::Settings | Route::Profile | Route::Lyrics => return None,
+        Route::Home | Route::Files(_) | Route::Search(_) | Route::Settings | Route::Profile | Route::Lyrics => return None,
     };
     Some(format!("page-{kind}-{id}"))
 }

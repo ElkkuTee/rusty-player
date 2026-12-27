@@ -7,7 +7,7 @@ use gpui::{
 
 use super::shell::Shell;
 use super::zoom::{px, unpx};
-use super::shell::{FLOOR, TOP};
+use super::room;
 use super::{Model, art, icon, label, motion, theme};
 use crate::lyrics::{Found, active, next_at};
 
@@ -146,10 +146,10 @@ impl Shell {
             }))
             .child(smaller)
             .child(larger)
-            .child(
+            .when(!crate::mobile(), |d| d.child(
                 tool("read-full", icon(if full { "full-exit" } else { "full" }, 16., theme::text()))
                     .on_click(cx.listener(move |this, _, window, cx| this.read_full_screen(!full, window, cx))),
-            )
+            ))
             .when(!full, |d| {
                 d.child(tool("read-close", icon("chevron-down", 18., theme::text())).on_click(cx.listener(|this, _, _, cx| {
                     this.model.update(cx, |m, cx| {
@@ -224,8 +224,8 @@ impl Shell {
         };
         let timed = lines.as_ref().map(|l| l.iter().any(|l| l.at.is_some()));
         let (wide, tall) = (window.viewport_size().width, unpx(window.viewport_size().height));
-        let (wide, floor) = if full { (unpx(wide), 40.) } else { (self.main_w, FLOOR) };
-        let size = (tall - TOP - TOOL - floor - 150.).min(wide * 0.36).min(if full { 560. } else { 400. });
+        let (wide, floor) = if full { (unpx(wide), 40.) } else { (self.main_w, room::floor()) };
+        let size = (tall - room::top() - TOOL - floor - 150.).min(wide * 0.36).min(if full { 560. } else { 400. });
         let song = (wide >= BESIDE && size > 120.).then(|| self.lyrics_song(size, tint, full, cx)).flatten();
         let tools = self.lyrics_tools(timed, full, cx);
         let page = move |lines: AnyElement| {
@@ -234,8 +234,8 @@ impl Shell {
                 .relative()
                 .flex()
                 .gap(px(COLUMN_GAP))
-                .px(px(if full { 92. } else { 24. }))
-                .pt(px(TOP))
+                .px(px(if full { 92. } else { room::page_x() }))
+                .pt(px(room::top()))
                 .pb(px(floor))
                 .children(song)
                 .child(div().flex_1().min_w_0().h_full().flex().flex_col().gap(px(16.)).child(tools).child(lines))
