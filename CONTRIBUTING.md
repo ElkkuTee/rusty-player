@@ -6,7 +6,7 @@ You need [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools. Rustup
 
 ```powershell
 cd app
-cargo test --release
+cargo test
 cargo build --release
 ```
 

@@ -13,7 +13,8 @@ fn windows_resources() {
     let icon = std::path::Path::new(&var("CARGO_MANIFEST_DIR")).join("assets").join("app.ico");
     let icon = icon.display().to_string().replace('\\', "/");
     let script = format!(
-        r#"1 ICON "{icon}"
+        r#"#pragma code_page(65001)
+1 ICON "{icon}"
 1 VERSIONINFO
 FILEVERSION {numbers},0
 PRODUCTVERSION {numbers},0
