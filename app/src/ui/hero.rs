@@ -12,7 +12,7 @@ use super::zoom::{px, unpx};
 use crate::nav::Route;
 
 const FLY: Duration = Duration::from_millis(650);
-const WAIT: Duration = Duration::from_secs(2);
+const WAIT: Duration = Duration::from_millis(700);
 const WHOLE: f32 = 0.98;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,6 +67,11 @@ fn best<'a>(spots: &'a [Spot], under: Option<gpui::Point<Pixels>>) -> Option<&'a
         .or_else(|| spots.iter().filter(|s| s.shown >= WHOLE).max_by_key(|s| s.rank))
 }
 
+/// Where the cover goes. A page that still loads gets its cover later, but a page without a place for it never does.
+fn landing(spots: &[Spot], entering: bool) -> Option<&Spot> {
+    spots.iter().filter(|s| (s.rank == Rank::Header) == entering).max_by_key(|s| (s.shown >= WHOLE, s.rank))
+}
+
 fn shown(bounds: Bounds<Pixels>, mask: Bounds<Pixels>) -> f32 {
     let area = |b: Bounds<Pixels>| f32::from(b.size.width).max(0.) * f32::from(b.size.height).max(0.);
     let full = area(bounds);
@@ -88,15 +93,15 @@ impl Heroes {
             }
         } else if let Some(f) = &mut self.flight
             && f.to.is_none()
-            && let Some(to) = last
-                .get(&f.key)
-                .and_then(|s| s.iter().filter(|s| (s.rank == Rank::Header) == f.entering).max_by_key(|s| (s.shown >= WHOLE, s.rank)))
         {
-            if to.shown >= WHOLE && to.bounds != f.from.bounds {
-                f.to = Some(to.clone());
-                f.landed = Some(Instant::now());
-            } else {
-                self.flight = None;
+            let spots = last.get(&f.key).map_or(&[][..], Vec::as_slice);
+            match landing(spots, f.entering) {
+                Some(to) if to.shown >= WHOLE && to.bounds != f.from.bounds => {
+                    f.to = Some(to.clone());
+                    f.landed = Some(Instant::now());
+                }
+                None if f.entering => {}
+                _ => self.flight = None,
             }
         }
         let done = self.flight.as_ref().is_some_and(|f| match f.landed {
@@ -109,6 +114,11 @@ impl Heroes {
         if self.flight.is_some() {
             window.request_animation_frame();
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn flies(&self) -> bool {
+        self.flight.is_some()
     }
 
     fn hidden(&self, key: &str, rank: Rank) -> bool {

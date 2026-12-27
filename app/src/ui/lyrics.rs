@@ -180,7 +180,7 @@ impl Shell {
                 .pt(px(22.))
                 .flex()
                 .gap(px(10.))
-                .child(act("read-prev", "prev", 18., |m| m.send([crate::player::Command::SkipPrev])))
+                .child(act("read-prev", "prev", 18., |m| m.skip_prev()))
                 .child(act("read-play", if playing { "pause" } else { "play" }, 18., Model::toggle_play).shadow(vec![theme::glow(theme::accent(), 0.25, 24.)]))
                 .child(act("read-next", "next", 18., Model::skip_next))
         });

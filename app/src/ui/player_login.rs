@@ -6,7 +6,10 @@ use super::{Model, label, theme};
 use crate::backend::Request;
 use crate::player::Health;
 
+const STALE: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub(super) struct Waiting {
+    since: std::time::Instant,
     context: Option<String>,
     uris: Vec<String>,
     track: String,
@@ -14,27 +17,41 @@ pub(super) struct Waiting {
 
 const HOW: &str = "Open your normal Spotify, click the devices icon near the volume and pick Rusty Player. You only do this once.";
 
+const OTHER_ACCOUNT: &str = "Rusty Player is connected to a different Spotify account than your library. Open Spotify on the same account as your library, click the devices icon near the volume and pick Rusty Player.";
+
 impl Model {
     pub(super) fn player_signed_out(&self) -> bool {
         self.remote.is_none() && self.playback.health == Health::Running && self.playback.logged_in == Some(false)
     }
 
+    pub(super) fn other_account(&mut self, other: bool, cx: &mut Context<Self>) {
+        let told = std::mem::replace(&mut self.playback.other_account, other);
+        if other && !told {
+            self.show_notice(OTHER_ACCOUNT.into(), cx);
+        }
+    }
+
     pub(super) fn hold_song(&mut self, context: Option<String>, uris: Vec<String>, track: String) {
-        self.waiting = Some(Waiting { context, uris, track });
-        if self.playback.pairing_ended {
+        self.waiting = Some(Waiting { since: std::time::Instant::now(), context, uris, track });
+        if self.player_signed_out() && self.playback.pairing_ended && !self.playback.other_account {
             self.card_action(Request::PairPlayer);
         }
     }
 
     pub(super) fn tell_if_waiting(&mut self, cx: &mut Context<Self>) {
-        if self.waiting.is_some() {
+        if self.needs_setup() {
+            self.show_notice("The player needs your help first. Look at Settings > Connection".into(), cx);
+        } else if self.waiting.is_some() && self.playback.other_account {
+            self.show_notice(OTHER_ACCOUNT.into(), cx);
+        } else if self.waiting.is_some() {
             self.show_notice("Connecting the player. Your song starts by itself".into(), cx);
         }
     }
 
     pub(super) fn play_waiting(&mut self) {
-        if self.playback.logged_in == Some(true)
-            && let Some(Waiting { context, uris, track }) = self.waiting.take()
+        if self.player_ready()
+            && let Some(Waiting { since, context, uris, track }) = self.waiting.take()
+            && since.elapsed() < STALE
         {
             self.play_in(context, uris, track);
         }
@@ -55,6 +72,7 @@ impl Model {
     fn login_state(&self) -> String {
         match self.playback.logged_in {
             Some(true) => "Signed in".into(),
+            _ if self.playback.other_account => OTHER_ACCOUNT.into(),
             Some(false) if self.playback.pairing_ended => self.login_trouble(),
             _ => "Connecting".into(),
         }
@@ -64,7 +82,7 @@ impl Model {
 impl Shell {
     pub(super) fn player_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let model = self.model.read(cx);
-        let retry = model.playback.logged_in == Some(false) && model.playback.pairing_ended;
+        let retry = model.playback.logged_in == Some(false) && model.playback.pairing_ended && !model.playback.other_account;
         let (state, signed_in) = (model.login_state(), model.playback.logged_in == Some(true));
         super::settings::row("Player")
             .child(
@@ -113,10 +131,10 @@ mod tests {
             assert!(matches!(rx.try_recv(), Ok(Request::PairPlayer)), "it tries to sign in again");
             assert!(rx.try_recv().is_err(), "nothing plays yet");
             m.handle(login(true), cx);
-            let started = std::iter::from_fn(|| rx.try_recv().ok()).filter(|r| matches!(r, Request::PlayIn { track, .. } if track == "spotify:track:a")).count();
+            let started = std::iter::from_fn(|| rx.try_recv().ok()).filter(|r| matches!(r, Request::PlayIn(o) if o.track == "spotify:track:a")).count();
             assert_eq!(started, 1);
             m.handle(login(true), cx);
-            assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|r| matches!(r, Request::PlayIn { .. })), "it starts once");
+            assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|r| matches!(r, Request::PlayIn(_))), "it starts once");
         });
     }
 
@@ -132,6 +150,29 @@ mod tests {
             assert!(m.notice.as_ref().is_some_and(|n| n.contains("Wrong key")));
             assert!(m.waiting.is_none());
             assert!(m.login_state().starts_with(HOW));
+        });
+    }
+
+    #[gpui::test]
+    fn a_player_on_another_account_plays_nothing_and_says_so(cx: &mut gpui::TestAppContext) {
+        let (tx, rx) = async_channel::unbounded();
+        let model = cx.new(|_| Model::new(tx));
+        model.update(cx, |m, cx| {
+            m.handle(Msg::Player(Update::Health(Health::Running)), cx);
+            m.handle(Msg::Player(Update::OtherAccount(true)), cx);
+            m.handle(login(false), cx);
+            assert_eq!(m.notice.as_deref(), Some(OTHER_ACCOUNT), "it says so at once");
+            m.notice = None;
+            while rx.try_recv().is_ok() {}
+            m.play_in(Some("spotify:playlist:p".into()), Vec::new(), "spotify:track:a".into());
+            m.tell_if_waiting(cx);
+            assert_eq!(m.notice.as_deref(), Some(OTHER_ACCOUNT), "a click says it again");
+            assert_eq!(m.login_state(), OTHER_ACCOUNT);
+            assert!(rx.try_recv().is_err(), "nothing plays through the wrong account");
+            m.handle(Msg::Player(Update::OtherAccount(false)), cx);
+            m.handle(login(true), cx);
+            assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|r| matches!(r, Request::PlayIn(_))), "the song starts after the switch");
+            assert_eq!(m.login_state(), "Signed in");
         });
     }
 }

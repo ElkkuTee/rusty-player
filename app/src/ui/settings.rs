@@ -227,7 +227,6 @@ impl Shell {
     fn popups_tab(&mut self, p: &Prefs, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut popup = vec![
             self.switch_row("set-notify", "Show each new song", p.notify_track_change, |p| p.notify_track_change = !p.notify_track_change, cx),
-            self.switch_row("popup-keys", "Show volume, mute and like from keybinds", p.popup.keys, |p| p.popup.keys = !p.popup.keys, cx),
         ];
         if p.notify_track_change {
             let styles = PopupStyle::ALL.iter().map(|&s| (s.name().into(), s == p.popup.style, s)).collect();

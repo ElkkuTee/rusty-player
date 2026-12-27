@@ -153,7 +153,7 @@ mod tests {
             m.handle(Msg::Player(Update::Event(Event::VolumeChanged { volume: 40. })), cx);
             m.handle(signed_in(), cx);
             assert!(matches!(rx.try_recv(), Ok(Request::Player(Command::SetVolume { volume: 13 }))), "it is as loud as before");
-            let Ok(Request::PlayIn { context, uris, track, .. }) = rx.try_recv() else { panic!("the song was not started again") };
+            let Ok(Request::PlayIn(crate::start::Order { context, uris, track, .. })) = rx.try_recv() else { panic!("the song was not started again") };
             assert_eq!((context.as_deref(), uris.len(), track.as_str()), (Some("spotify:playlist:p"), 0, "spotify:track:a"));
             m.handle(signed_in(), cx);
             assert!(rx.try_recv().is_err(), "it starts once");
@@ -183,7 +183,7 @@ mod tests {
             let (mut track, mut seek) = (None, None);
             while let Ok(r) = rx.try_recv() {
                 match r {
-                    Request::PlayIn { track: t, .. } => track = Some(t),
+                    Request::PlayIn(o) => track = Some(o.track),
                     Request::Player(Command::Seek { position_ms }) => seek = Some(position_ms as f64),
                     _ => {}
                 }

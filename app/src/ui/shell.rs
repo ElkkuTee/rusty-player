@@ -225,6 +225,7 @@ impl Shell {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let tick = |m: &mut Model, cx: &mut Context<Model>| {
                     m.feed_queue();
+                    m.watch_controls(cx);
                     m.watch_for_stuck_song(cx);
                     if m.open_step().is_some() {
                         m.refresh_setup();
@@ -415,7 +416,6 @@ impl Shell {
     pub(super) fn nudge_volume(&mut self, by: i16, cx: &mut Context<Self>) {
         self.model.update(cx, |m, cx| {
             m.set_volume((i16::from(m.playback.volume) + by).clamp(0, 100) as u8, true);
-            m.tell(super::popup::Say::Volume);
             cx.notify();
         })
     }

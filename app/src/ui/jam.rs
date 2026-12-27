@@ -397,6 +397,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let mut m = Model::new(tx);
         m.playback.signed_in = Some(true);
+        (m.playback.health, m.playback.logged_in) = (crate::player::Health::Running, Some(true));
         (m, rx)
     }
 
@@ -431,7 +432,7 @@ mod tests {
         let plays = |rx: &async_channel::Receiver<Request>| -> Vec<String> {
             std::iter::from_fn(|| rx.try_recv().ok())
                 .filter_map(|r| match r {
-                    Request::PlayIn { context, uris, track, .. } => Some(format!("{context:?} {uris:?} {track}")),
+                    Request::PlayIn(crate::start::Order { context, uris, track, .. }) => Some(format!("{context:?} {uris:?} {track}")),
                     Request::Jam(a) => Some(format!("{a:?}")),
                     _ => None,
                 })
@@ -446,7 +447,7 @@ mod tests {
         m.radio_arrived("t:a".into(), Some("p:a".into()));
         assert!(plays(&rx).is_empty());
         m.radio_arrived("t:b".into(), Some("p:b".into()));
-        assert_eq!(plays(&rx), [r#"Some("p:b") [] t:b"#]);
+        assert_eq!(plays(&rx), [r#"Some("p:b") ["t:b"] t:b"#]);
         m.play_in(None, vec!["t:c".into()], "t:c".into());
         m.radio_arrived("t:c".into(), None);
         assert_eq!(plays(&rx), [r#"Radio("t:c", false)"#, r#"None ["t:c"] t:c"#]);

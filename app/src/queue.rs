@@ -30,7 +30,7 @@ pub struct Queue {
 
 pub const HANDOFF_MS: f64 = 10_000.;
 const LOST_MS: f64 = 5_000.;
-const SKIP_WAIT_MS: f64 = 3_000.;
+const SKIP_WAIT_MS: f64 = 1_500.;
 
 impl Queue {
     pub fn items(&self) -> &[Held] {
@@ -94,6 +94,10 @@ impl Queue {
 
     pub fn add_skips(&mut self, n: usize) {
         self.skips += n;
+    }
+
+    pub fn is_skipping(&self) -> bool {
+        self.skips > 0
     }
 
     pub fn ready_skips(&mut self, upcoming: &[&str], now_ms: f64) -> usize {
@@ -202,8 +206,8 @@ mod tests {
         let mut q = queue(&["a"]);
         q.for_skip(Some("x"), 0.);
         q.add_skips(1);
-        assert_eq!(q.ready_skips(&[], 2_000.), 0);
-        assert_eq!(q.ready_skips(&[], 3_000.), 1);
+        assert_eq!(q.ready_skips(&[], 1_000.), 0);
+        assert_eq!(q.ready_skips(&[], 1_500.), 1);
     }
 
     #[test]

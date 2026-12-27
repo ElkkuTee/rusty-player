@@ -16,6 +16,7 @@ mod queue;
 mod secrets;
 mod setup;
 mod state;
+mod start;
 mod store;
 mod system;
 mod tint;

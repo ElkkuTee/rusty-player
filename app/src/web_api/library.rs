@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
@@ -646,6 +646,17 @@ struct RDevice {
     id: Option<String>,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    is_active: bool,
+}
+
+/// Another PC can run Rusty Player on the same account. Then only the active one is surely this one, and the player is woken up first.
+fn own_device(devices: Vec<RDevice>) -> Option<String> {
+    let mut own: Vec<_> = devices.into_iter().filter(|d| d.name == DEVICE_NAME && d.id.is_some()).collect();
+    if own.len() > 1 {
+        own.retain(|d| d.is_active);
+    }
+    own.pop()?.id
 }
 
 pub const DEVICE_NAME: &str = "Rusty Player";
@@ -893,39 +904,19 @@ impl WebApi {
             return Ok(id);
         }
         let d: RDevices = self.get("/me/player/devices", &[]).await?;
-        match d.devices.into_iter().find(|d| d.name == DEVICE_NAME).and_then(|d| d.id) {
-            Some(id) => {
-                *self.device.lock().expect("device lock") = Some(id.clone());
-                Ok(id)
-            }
-            None => bail!("Rusty Player is not listed as a Spotify Connect device yet"),
-        }
+        let id = own_device(d.devices).ok_or(super::NotListed)?;
+        *self.device.lock().expect("device lock") = Some(id.clone());
+        Ok(id)
     }
 
-    pub async fn play_in(&self, context: Option<&str>, uris: &[String], track: &str, here: bool) -> Result<()> {
-        let cached = here && self.device.lock().expect("device lock").is_some();
-        match self.play_once(context, uris, track, here).await {
-            Err(_) if cached => {
-                *self.device.lock().expect("device lock") = None;
-                self.play_once(context, uris, track, here).await
-            }
-            res => res,
-        }
-    }
-
-    async fn play_once(&self, context: Option<&str>, uris: &[String], track: &str, here: bool) -> Result<()> {
+    pub async fn play(&self, body: &serde_json::Value, here: bool) -> Result<()> {
         let device = if here { Some(self.device().await?) } else { None };
-        let body = match context {
-            Some(c) if track.is_empty() => json!({ "context_uri": c }),
-            Some(c) => json!({ "context_uri": c, "offset": { "uri": track } }),
-            None => {
-                let at = uris.iter().position(|u| u == track).unwrap_or(0);
-                json!({ "uris": uris, "offset": { "position": at } })
-            }
-        };
         let query: Vec<(&str, &str)> = device.as_deref().map(|d| ("device_id", d)).into_iter().collect();
-        self.call(Method::PUT, "/me/player/play", &query, Some(&body)).await?;
-        Ok(())
+        let res = self.call(Method::PUT, "/me/player/play", &query, Some(body)).await;
+        if res.is_err() {
+            *self.device.lock().expect("device lock") = None;
+        }
+        res.map(drop)
     }
 
     pub async fn create_playlist(&self, name: &str) -> Result<String> {
@@ -996,6 +987,15 @@ impl WebApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_pcs_with_the_same_name_are_told_apart() {
+        let device = |id: &str, name: &str, is_active| RDevice { id: Some(id.into()), name: name.into(), is_active };
+        assert_eq!(own_device(vec![device("p", "Phone", true), device("a", DEVICE_NAME, false)]).as_deref(), Some("a"));
+        assert_eq!(own_device(vec![device("a", DEVICE_NAME, false), device("b", DEVICE_NAME, true)]).as_deref(), Some("b"));
+        assert_eq!(own_device(vec![device("a", DEVICE_NAME, false), device("b", DEVICE_NAME, false)]), None, "it asks the player to wake up first");
+        assert_eq!(own_device(vec![device("p", "Phone", true)]), None);
+    }
 
     #[test]
     fn songs_remember_the_day_they_were_added() {

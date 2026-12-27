@@ -9,12 +9,6 @@ impl Model {
         }
     }
 
-    pub fn toggle_play(&mut self) {
-        let playing = !self.playback.playing();
-        let cmds = self.playback.set_playing(playing, now_ms());
-        self.send(cmds);
-    }
-
     pub fn heard(&self) -> (bool, f64) {
         (self.playback.playing(), self.playback.position_at(now_ms()))
     }

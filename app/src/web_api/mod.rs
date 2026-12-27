@@ -12,6 +12,33 @@ use tokio::sync::Mutex;
 use crate::secrets;
 use auth::{RefreshError, Tokens};
 
+/// Spotify answered, but not with a yes.
+#[derive(Debug)]
+pub struct ApiError {
+    pub what: String,
+    pub status: StatusCode,
+    pub said: String,
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.what, self.status)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+#[derive(Debug)]
+pub struct NotListed;
+
+impl std::fmt::Display for NotListed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Rusty Player is not listed as a Spotify Connect device yet")
+    }
+}
+
+impl std::error::Error for NotListed {}
+
 const API: &str = "https://api.spotify.com/v1";
 const LIBRARY_AT_ONCE: usize = 40;
 
@@ -38,6 +65,8 @@ fn take_slot(next: &mut Option<Instant>, now: Instant) -> Duration {
 }
 
 const SHORT_WAIT: u64 = 10;
+const ANSWER_TIME: Duration = Duration::from_secs(15);
+const TRY_AGAIN: Duration = Duration::from_millis(600);
 
 fn wait_text(left: Duration) -> String {
     let mins = left.as_secs().div_ceil(60);
@@ -98,6 +127,7 @@ impl WebApi {
     ) -> Result<reqwest::Response> {
         let mut force = false;
         let mut waited = false;
+        let mut may_repeat = method == Method::GET;
         if offline() {
             bail!("Offline mode: showing saved data only");
         }
@@ -112,12 +142,19 @@ impl WebApi {
             tokio::time::sleep(wait).await;
             let token = self.access(force).await?;
             let url = if path.starts_with("https://") { path.to_owned() } else { format!("{API}{path}") };
-            let mut req = self.http.request(method.clone(), url).bearer_auth(token).query(query);
+            let mut req = self.http.request(method.clone(), url).bearer_auth(token).query(query).timeout(ANSWER_TIME);
             req = match body {
                 Some(b) => req.json(b),
                 None => req.header(reqwest::header::CONTENT_LENGTH, "0"),
             };
-            let res = req.send().await?;
+            let res = match req.send().await {
+                Err(_) if may_repeat => {
+                    may_repeat = false;
+                    tokio::time::sleep(TRY_AGAIN).await;
+                    continue;
+                }
+                res => res?,
+            };
             let wait = res.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).unwrap_or("-");
             eprintln!("web api {:?} {method} {path}: {} retry-after {wait}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(), res.status());
             match res.status() {
@@ -139,7 +176,14 @@ impl WebApi {
                     waited = true;
                 }
                 s if s.is_success() => return Ok(res),
-                s => bail!("{method} {path}: {s}"),
+                s if s.is_server_error() && may_repeat => {
+                    may_repeat = false;
+                    tokio::time::sleep(TRY_AGAIN).await;
+                }
+                status => {
+                    let said = res.text().await.unwrap_or_default();
+                    return Err(ApiError { what: format!("{method} {path}"), status, said }.into());
+                }
             }
         }
     }

@@ -67,6 +67,7 @@ pub mod settings;
 pub mod setup;
 pub mod side;
 pub mod stage;
+mod starting;
 pub mod stuck;
 pub mod text_input;
 pub mod theme;
@@ -175,7 +176,10 @@ pub struct Model {
     pub jam_people_open: bool,
     jam_links_seen: HashSet<String>,
     jam_then_add: Option<String>,
-    radio_for: Option<String>,
+    radio_for: Option<starting::Radio>,
+    starting: Option<starting::Starting>,
+    skipping: Option<starting::Skipping>,
+    orders: u64,
     members: HashMap<String, (String, HashSet<String>)>,
     notice_seq: u64,
     pub covers: Covers,
@@ -255,6 +259,9 @@ impl Model {
             jam_links_seen: HashSet::new(),
             jam_then_add: None,
             radio_for: None,
+            starting: None,
+            skipping: None,
+            orders: 0,
             members: HashMap::new(),
             notice_seq: 0,
             covers: Covers::default(),
@@ -298,21 +305,27 @@ impl Model {
         let upcoming: Vec<&str> = self.playback.upcoming.iter().map(|q| q.item.uri.as_str()).collect();
         let skips = self.held.ready_skips(&upcoming, now);
         self.held.sync(self.playback.uri(), &upcoming, now);
-        self.send(std::iter::repeat_n(Command::SkipNext, skips));
+        self.skip(skips);
     }
 
     pub fn skip_next(&mut self) {
+        self.forget_start();
+        if self.held.is_skipping() {
+            self.held.add_skips(1);
+            return;
+        }
         let current = self.playback.uri().map(str::to_owned);
         match self.held.for_skip(current.as_deref(), now_ms()) {
             Some(uri) => {
                 self.held.add_skips(1);
                 self.send([Command::AddToQueue { uri }]);
             }
-            None => self.send([Command::SkipNext]),
+            None => self.skip(1),
         }
     }
 
     pub fn jump_held(&mut self, index: usize) {
+        self.forget_start();
         let current = self.playback.uri().map(str::to_owned);
         if let Some(uri) = self.held.jump(index, current.as_deref(), now_ms()) {
             self.send([Command::AddToQueue { uri }]);
@@ -323,7 +336,8 @@ impl Model {
         if index >= self.playback.upcoming.len() {
             return;
         }
-        self.send(std::iter::repeat_n(Command::SkipNext, index + 1));
+        self.forget_start();
+        self.skip(index + 1);
         self.playback.upcoming.drain(..=index);
     }
 
@@ -339,7 +353,11 @@ impl Model {
     }
 
     pub fn play_in(&mut self, context: Option<String>, uris: Vec<String>, track: String) {
-        if self.player_signed_out() {
+        self.forget_start();
+        if self.needs_setup() {
+            return;
+        }
+        if !self.player_ready() {
             self.hold_song(context, uris, track);
             return;
         }
@@ -350,25 +368,28 @@ impl Model {
                 self.prefs.radio_asked = true;
                 self.prefs.save();
             }
-            self.radio_for = Some(track.clone());
-            self.jam_do(crate::jam::worker::Action::Radio(track, sign_in));
+            self.ask_radio(track, sign_in);
             return;
         }
-        self.radio_for = None;
-        self.request(Request::PlayIn { context, uris, track, here: self.remote.is_none() });
+        self.order(context, uris, track);
     }
 
     fn radio_arrived(&mut self, track: String, playlist: Option<String>) {
-        if self.radio_for.as_deref() != Some(track.as_str()) {
+        if self.radio_for.as_ref().is_none_or(|r| r.track != track) {
             return;
         }
         self.radio_for = None;
-        let uris = if playlist.is_some() { Vec::new() } else { vec![track.clone()] };
-        self.request(Request::PlayIn { context: playlist, uris, track, here: self.remote.is_none() });
+        self.order(playlist, vec![track.clone()], track);
+    }
+
+    /// The player knows at once whether it is the active device. The Web API can be half a minute behind.
+    fn plays_here(&self) -> bool {
+        let p = &self.playback;
+        p.is_active && p.health == crate::player::Health::Running && p.logged_in == Some(true)
     }
 
     fn apply_remote(&mut self, r: Option<Remote>) {
-        let r = r.filter(|r| !self.playback.is_this_device(&r.device));
+        let r = r.filter(|r| !self.playback.is_this_device(&r.device) && !self.plays_here());
         let was = self.remote.is_some();
         if let Some(r) = &r {
             let p = &mut self.playback;
@@ -810,12 +831,23 @@ impl Model {
             Msg::Player(Update::Event(ev)) => {
                 let volume = self.playback.volume;
                 let tells_volume = matches!(ev, Event::PlaybackState(_) | Event::VolumeChanged { .. });
+                if let Event::Error { message } = &ev {
+                    self.player_complains(message, cx);
+                }
+                let had = self.plays_here();
                 self.resume_after_restart(&ev);
                 let changed = self.playback.apply(ev);
                 if self.playback.logged_in == Some(true) {
                     self.connect_done();
                 }
+                match self.plays_here() {
+                    true => self.remote = None,
+                    false if had => self.request(Request::LookRemote),
+                    false => {}
+                }
                 self.play_waiting();
+                self.see_start();
+                self.see_skip();
                 self.seek_after_restart();
                 if tells_volume && self.volume_asked.is_some_and(|t| t.elapsed() < VOLUME_ECHOES) {
                     self.playback.volume = volume;
@@ -830,7 +862,19 @@ impl Model {
                     }
                 }
             }
-            Msg::Player(Update::Health(h)) => self.playback.health = h,
+            Msg::Player(Update::Health(h)) => {
+                if h == crate::player::Health::Starting {
+                    (self.playback.logged_in, self.playback.is_active) = (None, false);
+                    self.playback.other_account = false;
+                }
+                self.playback.health = h;
+                if self.needs_setup() {
+                    self.waiting = None;
+                }
+            }
+            Msg::Started(id) => self.started(id),
+            Msg::NotStarted(id, text) => self.not_started(id, text, cx),
+            Msg::Player(Update::OtherAccount(other)) => self.other_account(other, cx),
             Msg::Player(Update::PairingEnded(why)) => {
                 self.pairing_ended(why, cx);
             }

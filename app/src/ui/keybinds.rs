@@ -4,12 +4,10 @@ use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use gpui::{AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, ParentElement, Styled, Window, div, prelude::*};
 
-use super::popup::Say;
 use super::shell::Shell;
 use super::zoom::px;
 use super::{icon, label, theme};
 use crate::keybinds::{self, Act};
-use crate::player::Command;
 use crate::store::Prefs;
 
 const SEEK_MS: f64 = 5000.;
@@ -98,18 +96,16 @@ impl Shell {
             match act {
                 Act::PlayPause => m.toggle_play(),
                 Act::Next => m.skip_next(),
-                Act::Prev => m.send([Command::SkipPrev]),
+                Act::Prev => m.skip_prev(),
                 Act::Ahead => m.seek_by(SEEK_MS),
                 Act::Back => m.seek_by(-SEEK_MS),
                 Act::Mute => {
                     let c = m.toggle_mute();
                     m.send([c]);
-                    m.tell(Say::Volume);
                 }
                 Act::Like => {
                     if let Some(uri) = m.front().map(|i| i.uri.clone()) {
-                        m.toggle_saved(uri.clone());
-                        m.tell(Say::Liked(m.is_saved(&uri)));
+                        m.toggle_saved(uri);
                     }
                 }
                 Act::Overlay | Act::Louder | Act::Quieter => {}

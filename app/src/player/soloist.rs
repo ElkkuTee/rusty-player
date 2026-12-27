@@ -22,11 +22,16 @@ pub(crate) const EXE_NAME: &str = "soloist.exe";
 #[cfg(target_os = "macos")]
 pub(crate) const EXE_NAME: &str = "soloist";
 const PAIRED_WAIT: Duration = Duration::from_secs(10);
+/// A button pressed while the player signs in still counts for this long.
+const EARLY_LASTS: Duration = Duration::from_secs(8);
 const NO_KEY_MARKER: &str = "API key setup is incomplete";
 const TROUBLE: [&str; 12] =
     ["error", "fail", "denied", "refused", "reject", "invalid", "expired", "unable", "cannot", "not allowed", "premium", "warn"];
 const SAID_LEN: usize = 200;
 static TROUBLE_SAID: Mutex<Option<String>> = Mutex::new(None);
+/// The account the player says it uses. It only tells this in its output, not over the socket.
+static ACCOUNT_SAID: Mutex<Option<String>> = Mutex::new(None);
+const ACCOUNT_MARKER: &str = "logged in as ";
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -47,6 +52,8 @@ pub enum Update {
     Event(Event),
     Health(Health),
     PairingEnded(Option<String>),
+    /// The player is signed in, but to another account than the library.
+    OtherAccount(bool),
 }
 
 enum Ended {
@@ -96,6 +103,31 @@ pub(crate) fn trouble(line: &str) -> Option<String> {
     TROUBLE.iter().any(|w| lower.contains(w)).then(|| said.chars().filter(|c| !c.is_control()).take(SAID_LEN).collect())
 }
 
+fn account_in(line: &str) -> Option<&str> {
+    line.split_once(ACCOUNT_MARKER)?.1.split_whitespace().next()
+}
+
+fn differs(said: Option<&str>, mine: Option<&str>) -> bool {
+    matches!((said, mine), (Some(said), Some(mine)) if !said.eq_ignore_ascii_case(mine))
+}
+
+fn account_said() -> Option<String> {
+    ACCOUNT_SAID.lock().expect("player account lock").clone()
+}
+
+/// The player keeps the account of the Spotify app that picked it as a device.
+/// With another account than the library's, songs start wrong or not at all.
+async fn on_other_account() -> bool {
+    let Some(mine) = crate::jam::auth::saved().and_then(|c| c.username) else { return false };
+    for _ in 0..10 {
+        if let Some(said) = account_said() {
+            return differs(Some(&said), Some(&mine));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    false
+}
+
 fn take_trouble() -> Option<String> {
     TROUBLE_SAID.lock().expect("player words lock").take()
 }
@@ -106,6 +138,9 @@ fn watch_output(stream: impl tokio::io::AsyncRead + Unpin + Send + 'static, no_k
         while let Ok(Some(line)) = lines.next_line().await {
             if line.contains(NO_KEY_MARKER) {
                 no_key.store(true, Ordering::Relaxed);
+            }
+            if let Some(account) = account_in(&line) {
+                *ACCOUNT_SAID.lock().expect("player account lock") = Some(account.to_string());
             }
             if let Some(said) = trouble(&line) {
                 *TROUBLE_SAID.lock().expect("player words lock") = Some(said);
@@ -161,6 +196,7 @@ fn bind_to_app(child: &Child) {
 async fn spawn() -> Result<(Child, Socket), Health> {
     let exe = find_exe().ok_or(Health::NotInstalled)?;
     let _ = tokio::fs::remove_file(data_dir().join("ws.port")).await;
+    *ACCOUNT_SAID.lock().expect("player account lock") = None;
     let cache = crate::store::Prefs::load().cache().to_string();
     let mut command = Process::new(&exe);
     #[cfg(target_os = "windows")]
@@ -229,28 +265,54 @@ async fn session(
     out: &async_channel::Sender<Update>,
 ) -> Ended {
     let mut logged_in = None;
+    let mut early: Vec<(std::time::Instant, Command)> = Vec::new();
+    let mut other = false;
+    let mut look = tokio::time::interval(Duration::from_millis(500));
     let (mut tx, mut rx) = ws.split();
     if tx.send(Message::text(Command::GetQueue { limit: Some(10) }.to_json())).await.is_err() {
         return Ended::SocketClosed;
     }
     loop {
+        if logged_in == Some(true) {
+            for (_, cmd) in early.drain(..).filter(|(t, _)| t.elapsed() < EARLY_LASTS) {
+                if tx.send(Message::text(cmd.to_json())).await.is_err() {
+                    return Ended::SocketClosed;
+                }
+            }
+        }
         tokio::select! {
             msg = rx.next() => match msg {
                 Some(Ok(Message::Text(text))) => {
-                    if let Ok(ev) = serde_json::from_str::<Event>(&text) {
-                        if let Event::AuthState { logged_in: now, .. } = &ev {
-                            if !now && logged_in.is_none() && !crate::web_api::offline() {
-                                sign_player_in(http, pid, out);
-                            }
-                            logged_in = Some(*now);
+                    let Ok(mut ev) = serde_json::from_str::<Event>(&text) else { continue };
+                    if let Event::AuthState { logged_in: now, .. } = &mut ev {
+                        if !*now && logged_in.is_none() && !crate::web_api::offline() {
+                            sign_player_in(http, pid, out);
                         }
-                        let _ = out.send(Update::Event(ev)).await;
+                        other = *now && !crate::web_api::offline() && on_other_account().await;
+                        *now &= !other;
+                        let _ = out.send(Update::OtherAccount(other)).await;
+                        logged_in = Some(*now);
+                    } else if other {
+                        continue;
                     }
+                    let _ = out.send(Update::Event(ev)).await;
                 }
                 Some(Ok(_)) => {}
                 _ => return Ended::SocketClosed,
             },
+            _ = look.tick(), if other => {
+                if !on_other_account().await {
+                    (other, logged_in) = (false, Some(true));
+                    let _ = out.send(Update::OtherAccount(false)).await;
+                    let ev = Event::AuthState { logged_in: true, is_active: false, device_name: DEVICE_NAME.into() };
+                    let _ = out.send(Update::Event(ev)).await;
+                    if tx.send(Message::text(Command::GetState.to_json())).await.is_err() {
+                        return Ended::SocketClosed;
+                    }
+                }
+            }
             c = ctl.recv() => match c {
+                Ok(Control::Send(cmd)) if logged_in != Some(true) => early.push((std::time::Instant::now(), cmd)),
                 Ok(Control::Send(cmd)) => {
                     if tx.send(Message::text(cmd.to_json())).await.is_err() {
                         return Ended::SocketClosed;
@@ -437,5 +499,23 @@ mod trouble_tests {
         assert_eq!(trouble("18:32:23.119 E [/f:12   ] Login failed: no access \n").as_deref(), Some("Login failed: no access"));
         assert_eq!(trouble("Key refused").as_deref(), Some("Key refused"));
         assert_eq!(trouble(&format!("error {}", "x".repeat(900))).map(|l| l.len()), Some(SAID_LEN));
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+
+    #[test]
+    fn the_player_account_is_read_from_its_output() {
+        assert_eq!(account_in("2026-12-27 15:13:01.259: logged in as Someone1\r"), Some("Someone1"));
+        assert_eq!(account_in("2026-12-27 15:13:00.200: restoring session"), None);
+    }
+
+    #[test]
+    fn only_a_known_different_account_counts() {
+        assert!(differs(Some("someone"), Some("me")));
+        assert!(!differs(Some("Me"), Some("me")));
+        assert!(!differs(None, Some("me")) && !differs(Some("someone"), None));
     }
 }

@@ -122,7 +122,6 @@ impl Look {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Popup {
-    pub keys: bool,
     #[serde(deserialize_with = "or_usual")]
     pub style: PopupStyle,
     #[serde(deserialize_with = "or_usual")]
@@ -132,7 +131,7 @@ pub struct Popup {
 
 impl Default for Popup {
     fn default() -> Self {
-        Self { keys: true, style: PopupStyle::Card, place: Place::BottomRight, seconds: 5 }
+        Self { style: PopupStyle::Card, place: Place::BottomRight, seconds: 5 }
     }
 }
 

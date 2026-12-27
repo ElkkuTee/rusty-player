@@ -223,7 +223,7 @@ impl PlayerBar {
 
 impl PlayerBar {
     pub(super) fn prev(cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        Self::button("prev", "prev", 20., theme::text_2()).on_click(cx.listener(|this, _, _, cx| this.act(cx, |m| m.send([crate::player::Command::SkipPrev]))))
+        Self::button("prev", "prev", 20., theme::text_2()).on_click(cx.listener(|this, _, _, cx| this.act(cx, |m| m.skip_prev())))
     }
 
     pub(super) fn next(cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {

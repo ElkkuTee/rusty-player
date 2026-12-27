@@ -329,7 +329,7 @@ impl Shell {
         uris: Rc<Vec<String>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let playing = self.model.read(cx).playback.uri() == Some(t.uri.as_str());
+        let playing = self.model.read(cx).marked() == Some(t.uri.as_str());
         let row = kind.number().map(|n| n - 1);
         let picked = row.is_some_and(|i| self.is_picked(i, &t.uri));
         let cover = self.model.update(cx, |m, _| m.cover(t.cover.as_deref()));
@@ -573,7 +573,13 @@ impl Shell {
                 m.send([crate::player::Command::SetShuffle { enabled: true }]);
                 cx.notify();
             });
-            this.play(Some(context_uri.clone()), Vec::new(), String::new(), cx);
+            let first = {
+                use rand::seq::IndexedRandom as _;
+                let m = this.model.read(cx);
+                let page = m.pages.values().find(|p| p.header.uri == context_uri);
+                page.and_then(|p| p.tracks.choose(&mut rand::rng())).map(|t| t.uri.clone()).unwrap_or_default()
+            };
+            this.play(Some(context_uri.clone()), Vec::new(), first, cx);
         }));
         let narrow = self.main_w < NARROW;
         let extras: usize = twins.iter().map(|g| g.len() - 1).sum();

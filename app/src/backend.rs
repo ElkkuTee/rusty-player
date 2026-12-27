@@ -31,7 +31,8 @@ pub enum Request {
     LoadPage(Route),
     LoadHome,
     Search(String),
-    PlayIn { context: Option<String>, uris: Vec<String>, track: String, here: bool },
+    PlayIn(crate::start::Order),
+    LookRemote,
     Remote(Command),
     LoadDevices,
     Transfer(String),
@@ -67,6 +68,8 @@ pub enum Msg {
     HomeFailed(String),
     Search(String, SearchResults),
     Notice(String),
+    Started(u64),
+    NotStarted(u64, Option<String>),
     Created { uri: String, name: String, added: Vec<String> },
     DeleteFailed(String),
     Devices(Vec<Device>),
@@ -161,6 +164,9 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
     let _ = out.send(Msg::Auth { signed_in: !api.signed_out().await, error: None }).await;
     let (focus_tx, focus_rx) = tokio::sync::watch::channel(true);
     tokio::spawn(poll_remote(api.clone(), out.clone(), focus_rx));
+    let (play_tx, play_rx) = async_channel::unbounded();
+    let door = crate::start::Spotify { api: api.clone(), player: ctl_tx.clone() };
+    tokio::spawn(crate::start::run(door, play_rx, ctl_tx.clone(), out.clone()));
     let (jam_tx, jam_rx) = async_channel::unbounded();
     tokio::spawn(jam::worker::run(jam_rx, out.clone(), ctl_tx.clone()));
 
@@ -218,15 +224,8 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
             Request::Focus(active) => {
                 let _ = focus_tx.send(active);
             }
-            Request::PlayIn { context, uris, track, here } => {
-                let (api, out, ctl) = (api.clone(), out.clone(), ctl_tx.clone());
-                tokio::spawn(async move {
-                    if api.play_in(context.as_deref(), &uris, &track, here).await.is_err() {
-                        let uri = if track.is_empty() { context } else { Some(track) };
-                        let _ = ctl.send(Control::Send(Command::Play { uri })).await;
-                        let _ = out.send(Msg::Notice("Played the song alone: Spotify did not accept the list.".into())).await;
-                    }
-                });
+            Request::PlayIn(order) => {
+                let _ = play_tx.send(order).await;
             }
             Request::InstallPlayer => {
                 let (http, out, ctl) = (http.clone(), out.clone(), ctl_tx.clone());
@@ -312,6 +311,11 @@ async fn web(api: WebApi, req: Request, out: async_channel::Sender<Msg>) {
             if let Err(e) = api.transfer(&id).await {
                 let _ = out.send(Msg::Notice(format!("Could not move playback: {e}"))).await;
             }
+            if let Ok(r) = api.remote_state().await {
+                let _ = out.send(Msg::Remote(r)).await;
+            }
+        }
+        Request::LookRemote => {
             if let Ok(r) = api.remote_state().await {
                 let _ = out.send(Msg::Remote(r)).await;
             }

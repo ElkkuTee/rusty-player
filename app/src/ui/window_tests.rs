@@ -64,6 +64,7 @@ fn open(cx: &mut TestAppContext, (route, tab): (Route, Tab), library: bool, side
                 m.prefs.notify_track_change = true;
                 m.setup.status.client_id = true;
                 m.playback.health = Health::Running;
+                m.playback.logged_in = Some(true);
                 m.playback.signed_in = Some(true);
                 m.playback.item = Some(Song { uri: "spotify:track:1".into(), ..Default::default() });
                 m.me = Some(Me { id: "me".into(), name: "Somebody".into(), ..Default::default() });
@@ -220,7 +221,7 @@ fn the_rail_opens_the_library_and_search_takes_typing(cx: &mut TestAppContext) {
     click(cx, spots[2]);
     assert!(!shell.read_with(cx, |s, _| s.lib_open));
     click(cx, spots[3]);
-    assert_eq!(route(cx), Route::Liked);
+    assert_eq!(route(cx), Route::Playlist("0".into()), "the library follows, without a Liked Songs button");
     click(cx, spots[0]);
     assert_eq!(route(cx), Route::Home);
     click(cx, spots[1]);
@@ -398,27 +399,28 @@ fn a_new_song_pops_up_and_leaves(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn keybinds_reuse_one_popup(cx: &mut TestAppContext) {
-    cx.update(|cx| cx.set_reduce_motion(true));
+fn volume_and_like_keybinds_show_no_popup(cx: &mut TestAppContext) {
     let (shell, _, cx) = open(cx, (Route::Home, Tab::General), false, false, (1280., 800.));
     away(&shell, LONG, cx);
-    let press = |act: Act, cx: &mut VisualTestContext| {
+    for act in [Act::Louder, Act::Mute, Act::Like] {
         shell.update(cx, |s, cx| s.act(act, cx));
         cx.run_until_parked();
+        assert!(other::<Popup>(cx).is_empty(), "{act:?}");
+    }
+}
+
+#[gpui::test]
+fn a_cover_leaves_with_its_page(cx: &mut TestAppContext) {
+    let (shell, _, cx) = open(cx, (Route::Playlist("1".into()), Tab::General), false, false, (1280., 800.));
+    let go = |cx: &mut VisualTestContext, route: Route| {
+        shell.update(cx, |s, cx| s.go(route, cx));
+        redraw(cx);
+        shell.read_with(cx, |s, _| s.heroes.flies())
     };
-    press(Act::Louder, cx);
-    wait(cx, 1000);
-    press(Act::Louder, cx);
-    wait(cx, 1200);
-    assert_eq!(other::<Popup>(cx).len(), 1, "a second press keeps it open for longer");
-    press(Act::Like, cx);
-    assert_eq!(other::<Popup>(cx).len(), 1, "a like takes its place");
-    wait(cx, 2000);
-    wait(cx, 500);
-    assert!(other::<Popup>(cx).is_empty());
-    shell.update(cx, |s, cx| s.model.update(cx, |m, _| m.prefs.popup.keys = false));
-    press(Act::Mute, cx);
-    assert!(other::<Popup>(cx).is_empty(), "switched off");
+    shell.update(cx, |s, cx| s.model.update(cx, |m, _| m.library = Some(Library::default())));
+    redraw(cx);
+    assert!(!go(cx, Route::Settings), "there is no place for it in the settings");
+    assert!(!go(cx, Route::Playlist("2".into())), "nothing flies to a page that was not on screen");
 }
 
 #[gpui::test]
@@ -541,7 +543,7 @@ fn picked(shell: &gpui::Entity<Shell>, cx: &mut VisualTestContext) -> String {
 }
 
 fn changes(asked: &Asked) -> Vec<Request> {
-    std::iter::from_fn(|| asked.try_recv().ok()).filter(|r| matches!(r, Request::RemoveFromPlaylist { .. } | Request::Unlike(_) | Request::AddToPlaylist { .. } | Request::PlayIn { .. })).collect()
+    std::iter::from_fn(|| asked.try_recv().ok()).filter(|r| matches!(r, Request::RemoveFromPlaylist { .. } | Request::Unlike(_) | Request::AddToPlaylist { .. } | Request::PlayIn(_))).collect()
 }
 
 #[gpui::test]
@@ -607,7 +609,7 @@ fn several_songs_can_be_selected_and_removed(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert_eq!(picked(&shell, cx), "");
     click(cx, 0., Modifiers::default());
-    assert!(matches!(changes(&asked).as_slice(), [Request::PlayIn { .. }]), "a plain click plays again");
+    assert!(matches!(changes(&asked).as_slice(), [Request::PlayIn(_)]), "a plain click plays again");
 }
 
 #[gpui::test]
@@ -853,9 +855,9 @@ fn scrolling_the_fonts_leaves_the_page_alone(cx: &mut TestAppContext) {
 #[gpui::test]
 fn popup_settings_show_only_while_the_song_popup_is_on(cx: &mut TestAppContext) {
     let (shell, _, cx) = open(cx, (Route::Settings, Tab::Popups), false, false, (1280., 1000.));
-    for (song, keys) in [(true, false), (false, true), (true, true), (false, false)] {
-        shell.update(cx, |s, cx| s.edit_prefs(cx, |p| (p.notify_track_change, p.popup.keys) = (song, keys)));
+    for song in [true, false] {
+        shell.update(cx, |s, cx| s.edit_prefs(cx, |p| p.notify_track_change = song));
         redraw(cx);
-        assert_eq!(place(cx, "popup-try").is_some(), song, "song popup {song}, keybind popup {keys}");
+        assert_eq!(place(cx, "popup-try").is_some(), song, "song popup {song}");
     }
 }

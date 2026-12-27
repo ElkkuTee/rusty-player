@@ -1,12 +1,13 @@
-## What's new in 1.2.0
+## What's new in 1.3.0
 
-* The app is now called Rusty Player. If you had Rusty Spotify, your settings and logins come with you
-* Updates. The app checks for a new version when you open it, and if there is one you get a download button at the top right
-* You can turn on automatic updates in **Settings > General**. They're off by default
-* Your settings and logins stay when you update
-* Animated backgrounds have a bit more going on. The aurora doesn't have stars anymore and the mountains are gone
-* The other popup settings only show when the song popup is on
-* Fixed some missing icons, the page scrolling when you scroll the font list, and the cut off glow in the mini player
+* Rusty Player has its own logo
+* The app tells you if the player is connected to a different Spotify account than your library. That made wrong songs play and the skip button do nothing
+* Clicking a song tries again if Spotify doesn't answer right away, and if you click many songs fast the last one wins
+* If a skip doesn't go through, the app tries it once more
+* A playlist's cover doesn't stay on the screen anymore when you go to another page
+* Removed the Liked Songs button from the left side. Your liked songs are still in the library
+* Removed the popup for volume, mute and like keybinds. The keybinds still work
+* Your saved logins move to a new name when you open this version, so you should stay signed in
 
 ## How to install
 

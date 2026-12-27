@@ -434,7 +434,6 @@ impl Shell {
         let library = place("rail-library", "library", "Your Library", false)
             .when(self.lib_open, |d| d.bg(theme::key()).shadow(vec![theme::rim(0.2)]))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_library(cx)));
-        let liked = place("rail-liked", "heart", "Liked Songs", current == Route::Liked).on_click(cx.listener(|this, _, _, cx| this.go(Route::Liked, cx)));
         let settings = place("rail-settings", "sliders", "Settings", current == Route::Settings).on_click(cx.listener(|this, _, _, cx| this.go(Route::Settings, cx)));
         let covers = div()
             .id("rail-lists")
@@ -479,7 +478,7 @@ impl Shell {
             .gap(px(4.))
             .child(div().flex_none().pb(px(8.)).child(icon("moon", 26., theme::accent())))
             .child(home)
-            .when(signed_in, |d| d.child(search).child(library).child(liked).child(line()).child(covers))
+            .when(signed_in, |d| d.child(search).child(library).child(line()).child(covers))
             .when(!signed_in, |d| d.child(div().flex_1()))
             .child(settings)
             .children(profile)
