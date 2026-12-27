@@ -3,6 +3,7 @@ pub mod line;
 pub mod player;
 mod tags;
 
+use std::collections::HashSet;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -167,7 +168,9 @@ pub fn artists(songs: &[Song]) -> Vec<Card> {
 pub struct Shelf {
     songs: Arc<Mutex<Vec<Song>>>,
     /// Found songs that were taken off the list, so they don't come back.
-    hidden: Arc<Mutex<Vec<PathBuf>>>,
+    hidden: Arc<Mutex<Vec<String>>>,
+    /// Files that give no new song: doubles, removed ones and those that can't be read. Looked at once until the app closes.
+    passed: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 pub struct Added {
@@ -285,7 +288,7 @@ fn date(days: i64) -> String {
 
 impl Shelf {
     pub fn open() -> Self {
-        Self { songs: Arc::new(Mutex::new(read_list(LIST_FILE))), hidden: Arc::new(Mutex::new(read_list(HIDDEN_FILE))) }
+        Self { songs: Arc::new(Mutex::new(read_list(LIST_FILE))), hidden: Arc::new(Mutex::new(read_list(HIDDEN_FILE))), passed: Default::default() }
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Song>> {
@@ -319,8 +322,24 @@ impl Shelf {
         })
     }
 
-    fn hidden(&self) -> MutexGuard<'_, Vec<PathBuf>> {
+    fn hidden(&self) -> MutexGuard<'_, Vec<String>> {
         self.hidden.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn passed(&self) -> MutexGuard<'_, HashSet<PathBuf>> {
+        self.passed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Reads a found file, unless it gives no new song.
+    fn read_found(&self, path: &Path) -> Option<Song> {
+        let uri = address(path).ok()?;
+        // One lock after the other: `remove` holds the songs while it takes the hidden ones.
+        let hidden = self.hidden().contains(&uri);
+        if hidden || self.lock().iter().any(|s| s.uri == uri) {
+            return None;
+        }
+        let song = tags::read(path, covers_dir().as_deref())?;
+        Some(Song { uri, path: path.to_owned(), added: today(), found: true, ..song })
     }
 
     /// Brings the list up to date with the music that is on the phone now. The files stay where they are.
@@ -330,21 +349,22 @@ impl Shelf {
         let before = self.lock().len();
         self.lock().retain(|s| !s.found || s.path.is_file());
         let gone = before - self.lock().len();
-        let known: std::collections::HashSet<PathBuf> = self.lock().iter().map(|s| s.path.clone()).chain(self.hidden().iter().cloned()).collect();
+        if gone > 0 {
+            // A double may take the place of a song that is gone.
+            self.passed().clear();
+        }
+        let mut known = self.passed().clone();
+        known.extend(self.lock().iter().map(|s| s.path.clone()));
         let mut new = 0;
         for path in there.iter().filter(|p| is_music(p) && !known.contains(*p)) {
-            let Ok(uri) = address(path) else { continue };
-            if self.lock().iter().any(|s| s.uri == uri) {
+            if !self.read_found(path).is_some_and(|song| self.put(song)) {
+                self.passed().insert(path.clone());
                 continue;
             }
-            let Some(mut song) = tags::read(path, covers_dir().as_deref()) else { continue };
-            (song.uri, song.path, song.added, song.found) = (uri, path.clone(), today(), true);
-            if self.put(song) {
-                new += 1;
-                if new % AT_ONCE == 0 {
-                    self.save();
-                    so_far(self.songs());
-                }
+            new += 1;
+            if new % AT_ONCE == 0 {
+                self.save();
+                so_far(self.songs());
             }
         }
         (new + gone > 0).then(|| {
@@ -356,6 +376,7 @@ impl Shelf {
     /// Lets the app find songs again that were taken off the list.
     pub fn show_hidden(&self) {
         self.hidden().clear();
+        self.passed().clear();
         write_list(HIDDEN_FILE, &*self.hidden());
     }
 
@@ -397,7 +418,7 @@ impl Shelf {
         self.lock().retain(|s| {
             let stays = !uris.contains(&s.uri);
             if !stays && s.found {
-                self.hidden().push(s.path.clone());
+                self.hidden().push(s.uri.clone());
             } else if !stays && is_own_copy(&s.path) {
                 let _ = std::fs::remove_file(&s.path);
             }
@@ -496,17 +517,18 @@ mod tests {
     fn found_music_follows_the_phone_and_stays_away_when_it_was_removed() {
         let dir = std::env::temp_dir().join(format!("rusty-player-found-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let there = ["a.wav", "b.wav", "c.wav", "cover.jpg"].map(|n| dir.join(n));
+        let there = ["a.wav", "b.wav", "c.wav", "a again.wav", "broken.mp3", "cover.jpg"].map(|n| dir.join(n));
         for (i, path) in there.iter().enumerate() {
-            std::fs::write(path, tags::tests::tone(0.3, 300. + 100. * i as f32)).unwrap();
+            std::fs::write(path, tags::tests::tone(0.3, 300. + 100. * (i % 3) as f32)).unwrap();
         }
+        std::fs::write(&there[4], b"not music").unwrap();
         let shelf = Shelf::default();
         assert_eq!(shelf.find(&there, drop), Some(3));
         assert_eq!(shelf.find(&there, drop), None, "nothing changed");
         assert!(shelf.songs().iter().all(|s| s.found && s.path.starts_with(&dir)), "found files are played where they are");
         shelf.remove(&[shelf.songs()[0].uri.clone()]);
         assert!(there[0].is_file(), "the person's file is never deleted");
-        assert_eq!(shelf.find(&there, drop), None, "a removed song stays away");
+        assert_eq!(shelf.find(&there, drop), None, "a removed song stays away, also its double");
         std::fs::remove_file(&there[1]).unwrap();
         assert_eq!(shelf.find(&there, drop), Some(0));
         assert_eq!(shelf.songs().iter().map(|s| s.path.clone()).collect::<Vec<_>>(), [there[2].clone()]);

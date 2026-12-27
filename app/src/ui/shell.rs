@@ -744,7 +744,13 @@ impl Render for Shell {
         let main = if scrolls {
             let page = div().id("main-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.main_scroll).child(super::motion::page_in(div().w_full().child(content), self.page_seq));
             let bar = super::scroll::bar(self.main_scroll.clone(), self.bar_held.clone()).right(px(6.)).top(px(space.top)).bottom(px(space.floor));
-            main.child(div().relative().flex_1().min_h_0().flex().flex_col().child(page).child(bar))
+            // What scrolls by fades out behind the clock and the battery.
+            let under_clock = (above > 0. && self.main_scroll.offset().y < gpui::px(-1.)).then(|| {
+                let ink = theme::base();
+                let fade = gpui::linear_gradient(180., gpui::linear_color_stop(ink, 0.55), gpui::linear_color_stop(ink.opacity(0.), 1.));
+                div().absolute().top_0().left_0().right_0().h(px(above + 14.)).bg(fade)
+            });
+            main.child(div().relative().flex_1().min_h_0().flex().flex_col().child(page).children(under_clock).child(bar))
         } else {
             main.child(super::motion::page_in(div().flex_1().min_h_0().flex().flex_col().child(content), self.page_seq))
         };
