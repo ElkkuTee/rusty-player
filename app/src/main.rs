@@ -29,6 +29,7 @@ use gpui_platform::application;
 
 fn main() {
     system::adopt_old_data();
+    secrets::adopt_old_logins();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = setup::run_cli(&args) {
         std::process::exit(code);

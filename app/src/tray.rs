@@ -15,8 +15,8 @@ pub enum Action {
     Quit,
 }
 
-const SHOW_ID: &str = "rustify-show";
-const QUIT_ID: &str = "rustify-quit";
+const SHOW_ID: &str = "rusty-player-show";
+const QUIT_ID: &str = "rusty-player-quit";
 
 thread_local! {
     static ICON: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };

@@ -187,7 +187,7 @@ impl Tap {
         let yes = CFNumber::new_i32(1);
         let part = dictionary(&[(kAudioSubTapUIDKey, id.as_ref()), (kAudioSubTapDriftCompensationKey, yes.as_ref())]);
         let parts = CFArray::from_retained_objects(&[part]);
-        let own = CFString::from_str(&format!("com.rustify.desktop.{id}"));
+        let own = CFString::from_str(&format!("com.rusty-player.desktop.{id}"));
         let whole = dictionary(&[
             (kAudioAggregateDeviceNameKey, CFString::from_str(name).as_ref()),
             (kAudioAggregateDeviceUIDKey, own.as_ref()),

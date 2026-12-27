@@ -9,7 +9,7 @@ use librespot_core::session::Session;
 use crate::secrets;
 use crate::web_api::auth::{Leg, SPOTIFY, open_browser};
 
-const KEY: &str = "jam";
+pub const KEY: &str = "jam";
 const LISTEN_ADDR: &str = "127.0.0.1:5588";
 const SCOPES: [&str; 3] = ["streaming", "user-read-playback-state", "user-modify-playback-state"];
 const STORED_SPOTIFY_CREDENTIALS: i32 = 1;

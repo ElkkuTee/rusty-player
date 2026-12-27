@@ -6,7 +6,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-const CLIENT_ID_VAR: &str = "RUSTIFY_CLIENT_ID";
+const CLIENT_ID_VAR: &str = "RUSTY_PLAYER_CLIENT_ID";
 pub const REDIRECT_URI: &str = "http://127.0.0.1:8989/login";
 const LISTEN_ADDR: &str = "127.0.0.1:8989";
 const AUTHORIZE_URL: &str = "https://accounts.spotify.com/authorize";

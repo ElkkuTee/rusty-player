@@ -165,9 +165,9 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "signs the running Soloist in with the saved Jam account; needs RUSTIFY_PAIR_PID"]
+    #[ignore = "signs the running Soloist in with the saved Jam account; needs RUSTY_PLAYER_PAIR_PID"]
     async fn signs_the_running_player_in() {
-        let pid = std::env::var("RUSTIFY_PAIR_PID").unwrap().parse().unwrap();
+        let pid = std::env::var("RUSTY_PLAYER_PAIR_PID").unwrap().parse().unwrap();
         let account = crate::jam::auth::saved().unwrap();
         pair(&reqwest::Client::new(), pid, &account).await.unwrap();
     }

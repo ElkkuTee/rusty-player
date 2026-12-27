@@ -401,7 +401,7 @@ mod trouble_tests {
     }
 
     #[test]
-    #[ignore = "runs Spotify's real player in RUSTIFY_DATA_ROOT"]
+    #[ignore = "runs Spotify's real player in RUSTY_PLAYER_DATA_ROOT"]
     fn the_real_player_takes_a_new_key_and_forgets_it() {
         assert!(crate::system::test_root().is_some() && crate::web_api::offline(), "never in the real data");
         let key = |c: &str| format!("spak_{}", c.repeat(32));

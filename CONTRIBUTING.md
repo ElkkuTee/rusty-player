@@ -13,15 +13,15 @@ cargo build --release
 The app ends up in `app/target/release/rusty-player.exe`. The first build takes a while, around 6 to 10 minutes.
 
 * Rustup gets the right Rust version by itself, it's set in `app/rust-toolchain.toml`
-* Only Windows is tested. The Mac code from Rustify is still in there, but nobody has tried it in a while
+* Only Windows is tested. There is some old Mac code in there, but nobody has tried it in a while
 * If `librespot-core` stops building after you update packages, run `cargo update -p vergen --precise 9.0.6`
 
 ## Before you run it
 
 * Use your own Spotify developer app, and never commit a Client Secret or a token
-* If you call Spotify too much it blocks your developer app for hours. Set `RUSTIFY_OFFLINE=1` when you only work on the looks. Playing music still works
-* Set `RUSTIFY_DATA_ROOT` to an empty folder to test the first setup. Your real settings and logins aren't touched then
-* `RUSTIFY_CLIENT_ID` uses another Client ID than the one saved in the app
+* If you call Spotify too much it blocks your developer app for hours. Set `RUSTY_PLAYER_OFFLINE=1` when you only work on the looks. Playing music still works
+* Set `RUSTY_PLAYER_DATA_ROOT` to an empty folder to test the first setup. Your real settings and logins aren't touched then
+* `RUSTY_PLAYER_CLIENT_ID` uses another Client ID than the one saved in the app
 
 ## How the code is written
 

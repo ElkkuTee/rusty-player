@@ -289,9 +289,9 @@ mod tests {
     #[ignore = "plays a very quiet tone on the real speakers for about 8 seconds"]
     fn another_program_is_replaced_by_its_changed_copy() {
         let _ = initialize_mta().ok();
-        let root = std::env::temp_dir().join(format!("rustify-test-effects-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("rusty-player-test-effects-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        unsafe { std::env::set_var("RUSTIFY_DATA_ROOT", &root) };
+        unsafe { std::env::set_var("RUSTY_PLAYER_DATA_ROOT", &root) };
         let wav = root.join("tone.wav");
         write_tone(&wav);
         let script = format!("(New-Object Media.SoundPlayer '{}').PlaySync()", wav.display());

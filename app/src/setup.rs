@@ -185,7 +185,7 @@ pub(crate) async fn download(http: &reqwest::Client, url: &str, to: &Path, progr
 
 pub async fn install_player(http: &reqwest::Client, mut progress: impl FnMut(f32)) -> Result<()> {
     let target = soloist::install_dir().context("No data folder")?;
-    let temp = std::env::temp_dir().join(format!("rustify-player-{}", std::process::id()));
+    let temp = std::env::temp_dir().join(format!("rusty-player-download-{}", std::process::id()));
     std::fs::create_dir_all(&temp)?;
     let archive = temp.join(DOWNLOAD_URL.rsplit('/').next().unwrap_or_default());
     let res = match download(http, DOWNLOAD_URL, &archive, &mut progress).await {
@@ -326,7 +326,7 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("rustify-test-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("rusty-player-test-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)

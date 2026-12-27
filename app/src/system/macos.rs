@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-const AGENT: &str = "com.rustify.desktop";
+const AGENT: &str = "com.rusty-player.desktop";
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
@@ -59,6 +59,6 @@ mod tests {
 
     #[test]
     fn agent_plist_escapes_the_path() {
-        assert!(agent_plist(Path::new("/Apps/A & B/rustify")).contains("<string>/Apps/A &amp; B/rustify</string>"));
+        assert!(agent_plist(Path::new("/Apps/A & B/rusty-player")).contains("<string>/Apps/A &amp; B/rusty-player</string>"));
     }
 }

@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn run_value_quotes_paths_with_spaces() {
-        assert_eq!(run_value(std::path::Path::new(r"C:\Program Files\Rusty Player\rustify.exe")), r#""C:\Program Files\Rusty Player\rustify.exe""#);
+        assert_eq!(run_value(std::path::Path::new(r"C:\Program Files\Rusty Player\rusty-player.exe")), r#""C:\Program Files\Rusty Player\rusty-player.exe""#);
     }
 
     #[test]

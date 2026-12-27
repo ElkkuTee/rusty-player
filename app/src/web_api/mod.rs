@@ -28,7 +28,7 @@ const GAP: Duration = Duration::from_millis(120);
 
 pub(crate) fn offline() -> bool {
     static OFFLINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OFFLINE.get_or_init(|| std::env::var_os("RUSTIFY_OFFLINE").is_some_and(|v| v == "1"))
+    *OFFLINE.get_or_init(|| std::env::var_os("RUSTY_PLAYER_OFFLINE").is_some_and(|v| v == "1"))
 }
 
 fn take_slot(next: &mut Option<Instant>, now: Instant) -> Duration {

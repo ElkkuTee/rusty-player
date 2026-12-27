@@ -11,7 +11,7 @@ const OLD_APP_DIR: &str = "Rusty Spotify";
 pub const PREFS_FILE: &str = "prefs.json";
 
 pub fn test_root() -> Option<PathBuf> {
-    std::env::var_os("RUSTIFY_DATA_ROOT").filter(|v| !v.is_empty()).map(PathBuf::from)
+    std::env::var_os("RUSTY_PLAYER_DATA_ROOT").filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 pub fn data_root() -> Option<PathBuf> {
