@@ -36,14 +36,28 @@ If you don't have Spotify you can just continue without signing in and play your
 
 You only need to do this once because the app tells you when there's a new version.
 
+## How to remove it
+
+**Windows:** Click **Delete everything** in **Settings > Connection** and close the app. Then delete `Rusty-Player.exe` and the folder `%LOCALAPPDATA%\Rusty Player`.
+
+**Android:** Uninstall it like any other app.
+
 ## Good to know
 
 * On Windows the Spotify songs play through Soloist, which is Spotify's own player. The app downloads it for you and it needs an update about every 90 days.
 * On Android it controls the normal Spotify app, so you need to have that installed too.
 * You can't download Spotify songs for offline here, because Spotify only allows that in their own app.
 * Jams and similar songs use parts of Spotify that aren't really made for other apps, so they might stop working one day.
-* There's no tracking. The app only talks to Spotify, GitHub for updates and [LRCLIB](https://lrclib.net) for lyrics.
-* If you want everything gone, click **Delete everything** in **Settings > Connection**.
+* There's no tracking. The app only talks to Spotify, GitHub for updates and LRCLIB for lyrics. You can read more in [Privacy](docs/privacy.md).
+
+## Code signing policy
+
+The Windows app isn't signed yet. This is how it works if SignPath accepts the project.
+
+* Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+* Committers, reviewers and approvers: [ElkkuTee](https://github.com/ElkkuTee).
+* Only the file that GitHub builds from this repo gets signed, and I approve every release myself.
+* [Privacy](docs/privacy.md)
 
 ## Credits and licence
 
