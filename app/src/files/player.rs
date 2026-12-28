@@ -159,13 +159,14 @@ impl Deck {
     /// Android keeps the music playing in the background only while its own controls show it.
     #[cfg(target_os = "android")]
     fn show_outside(&self) {
-        crate::android::show_playback(self.line.now().map(|s| crate::android::Showing {
+        crate::web_player::show_file(self.line.now().map(|s| crate::android::Showing {
             title: &s.name,
             artist: &s.artist,
             cover: s.cover.as_deref().and_then(super::cover_path),
             long_ms: s.duration_ms,
             at_ms: self.position().position_ms as u64,
             playing: self.playing,
+            web: false,
         }));
     }
 

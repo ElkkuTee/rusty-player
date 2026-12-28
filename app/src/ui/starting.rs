@@ -5,7 +5,7 @@ use rand::seq::IteratorRandom as _;
 
 use super::{Model, now_ms};
 use crate::backend::Request;
-use crate::player::{Command, Health, Repeat};
+use crate::player::{Command, Entity, Health, Repeat};
 use crate::start::Order;
 use crate::web_api::library::Track;
 
@@ -15,6 +15,8 @@ const STARTS_WITHIN: Duration = Duration::from_secs(5);
 const LOOK_AFTER: Duration = Duration::from_millis(1500);
 const SKIPS_WITHIN: Duration = Duration::from_millis(3500);
 const RADIO_WITHIN: Duration = Duration::from_secs(2);
+
+const NO_NEXT: &str = "There is no next song. Play a playlist or an album, or add songs to the queue";
 
 /// A song that was clicked and does not play yet.
 pub(super) struct Starting {
@@ -91,6 +93,32 @@ impl Model {
         self.jam_do(crate::jam::worker::Action::Radio(track, sign_in));
     }
 
+    /// Soloist goes on with similar songs by itself. The player on Android just stops, so the same artist goes on there.
+    pub(super) fn list_ended(&mut self, song: Entity, cx: &mut Context<Self>) {
+        if self.plays_files() || self.jam_live() || self.starting.is_some() {
+            return;
+        }
+        let artist = song.decorations.creators.into_iter().find_map(|c| c.entity);
+        match artist.filter(|_| !self.prefs.autoplay_off) {
+            Some(artist) => {
+                self.ended = Some(song.uri.clone());
+                self.request(Request::MoreBy(artist, song.uri));
+            }
+            None => self.show_notice(NO_NEXT.into(), cx),
+        }
+    }
+
+    /// The songs that go on after that one, unless the person has picked something else by now.
+    pub(super) fn more_arrived(&mut self, after: String, uris: Vec<String>, cx: &mut Context<Self>) {
+        if self.ended.take_if(|e| *e == after).is_none() || self.starting.is_some() {
+            return;
+        }
+        match uris.first().cloned() {
+            Some(first) => self.order(None, uris, first),
+            None => self.show_notice(NO_NEXT.into(), cx),
+        }
+    }
+
     pub(super) fn started(&mut self, id: u64) {
         if let Some(s) = self.starting.as_mut().filter(|s| s.order.id == id) {
             s.accepted = Some(Instant::now());
@@ -108,23 +136,6 @@ impl Model {
         self.starting = None;
         if let Some(text) = text {
             self.show_notice(text, cx);
-        }
-    }
-
-    pub(super) fn spotify_asleep(&mut self, order: Option<Order>) {
-        if order.as_ref().is_some_and(|o| o.id != self.orders) {
-            return;
-        }
-        self.starting = None;
-        self.asleep = Some(order);
-    }
-
-    /// The person opened Spotify and came back, so what they wanted plays now.
-    pub(super) fn back_from_spotify(&mut self) {
-        match self.after_spotify.take() {
-            Some(Some(order)) => self.order(order.context, order.uris, order.track),
-            Some(None) => self.request(Request::Remote(Command::Play { uri: None })),
-            None => {}
         }
     }
 
@@ -148,6 +159,7 @@ impl Model {
     pub(super) fn forget_start(&mut self) {
         self.starting = None;
         self.radio_for = None;
+        self.ended = None;
         self.waiting = None;
     }
 
@@ -204,7 +216,7 @@ impl Model {
         } else if waited >= SKIPS_WITHIN {
             self.skipping = None;
             if self.playback.upcoming.is_empty() {
-                self.show_notice("There is no next song. Play a playlist or an album, or add songs to the queue".into(), cx);
+                self.show_notice(NO_NEXT.into(), cx);
             } else if self.playback.repeat != Repeat::Track {
                 self.send([Command::SkipNext]);
             }
@@ -241,7 +253,7 @@ mod tests {
     use super::*;
     use crate::backend::Msg;
     use crate::player::soloist::Update;
-    use crate::player::{Decorations, Entity, Event, Identity, QueueEntry};
+    use crate::player::{Decorations, Event, Identity, QueueEntry};
     use crate::web_api::library::PageData;
     use gpui::AppContext;
 
@@ -378,6 +390,32 @@ mod tests {
             m.watch_skip(Instant::now() + SOON, cx);
             m.watch_skip(Instant::now() + SOON, cx);
             assert!(m.notice.as_ref().is_some_and(|n| n.contains("no next song")));
+        });
+    }
+
+    #[gpui::test]
+    fn the_same_artist_goes_on_after_the_last_song(cx: &mut gpui::TestAppContext) {
+        let (model, rx) = model(cx);
+        let artist = Entity { uri: "a:1".into(), ..Default::default() };
+        let mut song = Entity { uri: "t:old".into(), ..Default::default() };
+        song.decorations.creators = vec![crate::player::Related { entity: Some(artist), ..Default::default() }];
+        model.update(cx, |m, cx| {
+            m.handle(Msg::ListEnded(song.clone()), cx);
+            m.handle(Msg::MoreSongs("t:old".into(), vec!["t:1".into(), "t:2".into()]), cx);
+            let sent = orders(&rx);
+            assert!(sent.len() == 1 && sent[0].track == "t:1" && sent[0].uris == ["t:1", "t:2"]);
+            m.forget_start();
+            m.handle(Msg::ListEnded(song.clone()), cx);
+            m.play_in(Some("spotify:album:x".into()), vec!["t:picked".into()], "t:picked".into());
+            m.handle(Msg::MoreSongs("t:old".into(), vec!["t:1".into()]), cx);
+            assert!(orders(&rx).iter().all(|o| o.track == "t:picked"), "the person picked another song first");
+            m.forget_start();
+            m.handle(Msg::ListEnded(song.clone()), cx);
+            m.handle(Msg::MoreSongs("t:old".into(), Vec::new()), cx);
+            assert_eq!(m.notice.take().as_deref(), Some(NO_NEXT), "the person hears why it is quiet");
+            m.prefs.autoplay_off = true;
+            m.handle(Msg::ListEnded(song), cx);
+            assert_eq!(m.notice.take().as_deref(), Some(NO_NEXT));
         });
     }
 

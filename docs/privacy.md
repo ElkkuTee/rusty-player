@@ -6,7 +6,7 @@ It does need the internet for some things, and these are all of them.
 
 | Who | What they get | When |
 |---|---|---|
-| [Spotify](https://www.spotify.com/legal/privacy-policy/) | Your sign-in and what you search, play and change | Only if you sign in |
+| [Spotify](https://www.spotify.com/legal/privacy-policy/) | Your sign-in and what you search, play and change. On Android its web player also checks that your phone may play protected songs | Only if you sign in |
 | [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) | A question about the newest version | When the app opens and every 6 hours after that |
 | [LRCLIB](https://lrclib.net) | The name, artist, album and length of the song | When you open the lyrics |
 

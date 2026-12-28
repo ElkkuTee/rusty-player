@@ -12,7 +12,7 @@ const fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
-/// The Spotify app on a phone may have to start first, which takes a few seconds.
+/// The player on a phone may have to connect first, which takes a second or two.
 pub const PHONE_WAITS: [Duration; 9] = [ms(500), ms(500), ms(600), ms(700), ms(800), ms(1000), ms(1500), ms(2000), ms(2500)];
 const WAITS: &[Duration] = if crate::MOBILE { &PHONE_WAITS } else { &[ms(300), ms(900), ms(2000)] };
 const GIVE_UP: Duration = Duration::from_secs(12);
@@ -88,6 +88,9 @@ impl No {
 
     fn why(&self) -> &str {
         match self {
+            #[cfg(target_os = "android")]
+            No::Device => crate::web_player::trouble(),
+            #[cfg(not(target_os = "android"))]
             No::Device => "Spotify can't see the player yet",
             No::List => "Spotify did not accept the list",
             No::Unsure => "Spotify did not answer",
@@ -117,9 +120,7 @@ impl Door for Spotify {
 
     async fn wake(&self) {
         #[cfg(target_os = "android")]
-        if !crate::android::wake_spotify() {
-            log::warn!("Spotify is not on this phone");
-        }
+        crate::web_player::start();
         #[cfg(not(target_os = "android"))]
         let _ = self.player.send(Control::Send(Command::Activate)).await;
     }
@@ -179,15 +180,12 @@ pub async fn run(door: impl Door, orders: async_channel::Receiver<Order>, player
                 let _ = out.send(Msg::Started(order.id)).await;
             }
             Ended::Failed(_) if !orders.is_empty() => {}
-            Ended::Failed(No::Device) if crate::MOBILE && order.here => {
-                let _ = out.send(Msg::SpotifyAsleep(Some(order))).await;
-            }
             Ended::Failed(no) => {
                 let mut text = None;
                 if !order.here {
                     text = Some(format!("The other device did not start it: {}", no.why()));
                 } else if crate::MOBILE {
-                    text = Some(format!("The song did not start: {}", no.why()));
+                    text = Some(format!("The song did not start. {}", no.why()));
                 } else {
                     if let Some(uri) = order.alone() {
                         let _ = player.send(Control::Send(Command::Play { uri: Some(uri) })).await;

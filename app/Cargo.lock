@@ -6372,7 +6372,7 @@ dependencies = [
 
 [[package]]
 name = "rusty-player"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "aes 0.9.4",
  "android-activity",

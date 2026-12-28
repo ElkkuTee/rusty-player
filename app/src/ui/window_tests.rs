@@ -1131,62 +1131,7 @@ fn popup_settings_show_only_while_the_song_popup_is_on(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn a_phone_finishes_the_setup_when_spotify_answers(cx: &mut TestAppContext) {
-    crate::PRETEND.set(Some((411., 891.)));
-    let (shell, asked, cx) = open(cx, (Route::Home, Tab::General), false, false, (411., 891.));
-    let tell = |cx: &mut VisualTestContext, msg: Msg| shell.update(cx, |s, cx| s.model.update(cx, |m, cx| m.handle(msg, cx)));
-    let looks = || std::iter::from_fn(|| asked.try_recv().ok()).filter(|r| matches!(r, Request::FindSpotify)).count();
-    let step = |cx: &mut VisualTestContext| shell.read_with(cx, |s, cx| s.model.read(cx).open_step());
-    shell.update(cx, |s, cx| {
-        s.model.update(cx, |m, _| {
-            at_step(m, Step::SignIn);
-            m.setup.signing_in = true;
-        })
-    });
-    looks();
-    tell(cx, Msg::Auth { signed_in: true, error: None });
-    redraw(cx);
-    assert_eq!((step(cx), looks()), (Some(Step::Connect), 1), "it looks by itself");
-    assert!(place(cx, "setup-spotify").is_none(), "nothing to press while it looks");
-    tell(cx, Msg::SpotifyFound(false));
-    redraw(cx);
-    let (page, button) = (place(cx, "setup").unwrap(), place(cx, "setup-spotify").expect("no way to open Spotify"));
-    assert!(button.right() <= page.right() && page.right() <= px(411.), "{button:?} in {page:?}");
-    shell.update(cx, |s, cx| s.model.update(cx, |m, _| m.find_spotify()));
-    assert_eq!(looks(), 1, "it looks again when the person comes back");
-    tell(cx, Msg::SpotifyFound(true));
-    assert_eq!(step(cx), None);
-}
-
-#[gpui::test]
-fn a_song_waits_until_the_person_has_opened_spotify(cx: &mut TestAppContext) {
-    crate::PRETEND.set(Some((411., 891.)));
-    let (shell, asked, cx) = open(cx, (Route::Home, Tab::General), true, true, (411., 891.));
-    let orders = || std::iter::from_fn(|| asked.try_recv().ok()).filter_map(|r| if let Request::PlayIn(o) = r { Some(o) } else { None }).collect::<Vec<_>>();
-    let click = |cx: &mut VisualTestContext, track: &str| shell.update(cx, |s, cx| s.model.update(cx, |m, _| m.order(None, vec![track.into()], track.into())));
-    let tell = |cx: &mut VisualTestContext, msg: Msg| shell.update(cx, |s, cx| s.model.update(cx, |m, cx| m.handle(msg, cx)));
-    let back = |cx: &mut VisualTestContext| shell.update(cx, |s, cx| s.model.update(cx, |m, _| m.back_from_spotify()));
-    click(cx, "spotify:track:old");
-    click(cx, "spotify:track:new");
-    let sent = orders();
-    tell(cx, Msg::SpotifyAsleep(Some(sent[0].clone())));
-    redraw(cx);
-    assert!(place(cx, "d-spotify").is_none(), "an older click has nothing to ask");
-    tell(cx, Msg::SpotifyAsleep(Some(sent[1].clone())));
-    redraw(cx);
-    back(cx);
-    assert!(orders().is_empty(), "nothing plays before the person agreed");
-    press("d-spotify", cx);
-    redraw(cx);
-    assert!(place(cx, "d-spotify").is_none());
-    back(cx);
-    assert_eq!(orders().iter().map(|o| o.track.as_str()).collect::<Vec<_>>(), ["spotify:track:new"]);
-    back(cx);
-    assert!(orders().is_empty(), "it plays once");
-}
-
-#[gpui::test]
-fn a_phone_shows_that_the_music_stopped_with_spotify(cx: &mut TestAppContext) {
+fn a_phone_shows_that_the_music_stopped(cx: &mut TestAppContext) {
     use crate::player::{Position, Status};
     crate::PRETEND.set(Some((411., 891.)));
     let (shell, _, cx) = open(cx, (Route::Home, Tab::General), false, false, (411., 891.));

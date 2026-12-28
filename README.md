@@ -45,7 +45,7 @@ You only need to do this once because the app tells you when there's a new versi
 ## Good to know
 
 * On Windows the Spotify songs play through Soloist, which is Spotify's own player. The app downloads it for you and it needs an update about every 90 days.
-* On Android it controls the normal Spotify app, so you need to have that installed too.
+* On Android they play through Spotify's own web player, which runs hidden inside the app. You don't need the normal Spotify app.
 * You can't download Spotify songs for offline here, because Spotify only allows that in their own app.
 * Jams and similar songs use parts of Spotify that aren't really made for other apps, so they might stop working one day.
 * There's no tracking. The app only talks to Spotify, GitHub for updates and LRCLIB for lyrics. You can read more in [Privacy](docs/privacy.md).

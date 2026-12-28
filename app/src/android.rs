@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::fs::File;
 use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use anyhow::{Context as _, Result};
 use gpui_mobile::android::jni;
@@ -11,6 +11,7 @@ static FILES: OnceLock<PathBuf> = OnceLock::new();
 const PLAYBACK: &str = "io.github.elkkutee.rustyplayer.Playback";
 const PHONE: &str = "io.github.elkkutee.rustyplayer.Phone";
 const SIGN_IN: &str = "io.github.elkkutee.rustyplayer.SignIn";
+const WEB_PLAYER: &str = "io.github.elkkutee.rustyplayer.WebPlayer";
 
 /// Calls something small in one of the app's own Java classes. A failure is only worth a line in the log.
 macro_rules! tell_java {
@@ -182,6 +183,8 @@ pub struct Showing<'a> {
     pub long_ms: u64,
     pub at_ms: u64,
     pub playing: bool,
+    /// Whether the hidden web player plays it.
+    pub web: bool,
 }
 
 type Pressed = Box<dyn Fn(crate::player::Command) + Send + Sync>;
@@ -209,7 +212,7 @@ pub fn show_playback(song: Option<Showing>) {
                 env.call_static_method(
                     &class,
                     ::jni::jni_str!("show"),
-                    ::jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZ)V"),
+                    ::jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZZ)V"),
                     &[
                         JValue::Object(&context),
                         JValue::Object(&title),
@@ -218,6 +221,7 @@ pub fn show_playback(song: Option<Showing>) {
                         JValue::Long(s.long_ms as i64),
                         JValue::Long(s.at_ms as i64),
                         JValue::Bool(s.playing),
+                        JValue::Bool(s.web),
                     ],
                 )
             }
@@ -244,8 +248,47 @@ extern "C" fn Java_io_github_elkkutee_rustyplayer_Playback_nativeAction(_: *mut 
         4 => Command::Seek { position_ms: value.max(0) as u64 },
         _ => return,
     };
+    if crate::web_player::pressed(&command) {
+        return;
+    }
     if let Some(on) = PRESSED.get() {
         on(command);
+    }
+}
+
+pub fn start_web_player(name: &str) {
+    use ::jni::objects::JValue;
+    let _ = tell_java!(WEB_PLAYER, "start", "(Landroid/content/Context;Ljava/lang/String;)V", |env| [
+        JValue::Object(&jni::activity(env)?),
+        JValue::Object(&env.new_string(name).map_err(|e| e.to_string())?.into())
+    ]);
+}
+
+pub fn stop_web_player() {
+    let _ = tell_java!(WEB_PLAYER, "stop", "()V", |_env| []);
+}
+
+pub fn web_player_token(token: &str) {
+    use ::jni::objects::JValue;
+    let _ = tell_java!(WEB_PLAYER, "token", "(Ljava/lang/String;)V", |env| [JValue::Object(&env.new_string(token).map_err(|e| e.to_string())?.into())]);
+}
+
+pub fn run_in_web_player(script: &str) {
+    use ::jni::objects::JValue;
+    let _ = tell_java!(WEB_PLAYER, "run", "(Ljava/lang/String;)V", |env| [JValue::Object(&env.new_string(script).map_err(|e| e.to_string())?.into())]);
+}
+
+/// Called by WebPlayer.java with what the hidden page says.
+#[unsafe(no_mangle)]
+extern "C" fn Java_io_github_elkkutee_rustyplayer_WebPlayer_nativeHeard(_: *mut std::ffi::c_void, _: *mut std::ffi::c_void, what: ::jni::sys::jobject, more: ::jni::sys::jobject) {
+    let said = jni::with_env(|env| {
+        // Java keeps both alive until this function ends.
+        let (what, more) = unsafe { (::jni::objects::JObject::from_raw(env, what), ::jni::objects::JObject::from_raw(env, more)) };
+        Ok((jni::get_string(env, &what), jni::get_string(env, &more)))
+    });
+    match said {
+        Ok((what, more)) => crate::web_player::heard(what, more),
+        Err(e) => log::warn!("web player: {e}"),
     }
 }
 
@@ -277,57 +320,4 @@ pub fn install_update() -> Result<()> {
         })
     })
     .map_err(anyhow::Error::msg)
-}
-
-const SPOTIFY: &str = "io.github.elkkutee.rustyplayer.Spotify";
-
-/// Starts the Spotify app in the background. False when it is not on this phone.
-pub fn wake_spotify() -> bool {
-    use ::jni::objects::JValue;
-    let awake = jni::with_env(|env| {
-        let class = jni::find_app_class(env, SPOTIFY)?;
-        let context = jni::activity(env)?;
-        env.call_static_method(&class, ::jni::jni_str!("wake"), ::jni::jni_sig!("(Landroid/content/Context;)Z"), &[JValue::Object(&context)])
-            .and_then(|v| v.z())
-            .map_err(|e| {
-                env.exception_clear();
-                e.to_string()
-            })
-    });
-    awake.inspect_err(|e| log::warn!("waking Spotify: {e}")).unwrap_or(true)
-}
-
-/// Puts Spotify on the screen, or its page in the store.
-pub fn open_spotify() {
-    use ::jni::objects::JValue;
-    let _ = tell_java!(SPOTIFY, "open", "(Landroid/app/Activity;)V", |env| [JValue::Object(&jni::activity(env)?)]);
-}
-
-/// What Spotify called this phone when its own names did not fit.
-static CALLED: Mutex<Option<String>> = Mutex::new(None);
-
-/// What Spotify may call this phone.
-pub fn names() -> Vec<String> {
-    static OWN: OnceLock<Vec<String>> = OnceLock::new();
-    let own = OWN.get_or_init(|| {
-        use ::jni::objects::JValue;
-        let names = jni::with_env(|env| {
-            let class = jni::find_app_class(env, SPOTIFY)?;
-            let context = jni::activity(env)?;
-            let names = env
-                .call_static_method(&class, ::jni::jni_str!("names"), ::jni::jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"), &[JValue::Object(&context)])
-                .and_then(|v| v.l())
-                .map_err(|e| {
-                    env.exception_clear();
-                    e.to_string()
-                })?;
-            Ok(jni::get_string(env, &names))
-        });
-        names.unwrap_or_default().lines().filter(|n| !n.is_empty()).map(str::to_owned).collect()
-    });
-    own.iter().cloned().chain(CALLED.lock().unwrap().clone()).collect()
-}
-
-pub fn is_called(name: String) {
-    *CALLED.lock().unwrap() = Some(name);
 }

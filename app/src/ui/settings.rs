@@ -337,7 +337,7 @@ impl Shell {
                 p.autoplay_off = !p.autoplay_off;
                 p.radio_asked = false;
             };
-            self.switch_row("set-autoplay", "Autoplay similar songs", !p.autoplay_off, turn, cx)
+            self.switch_row("set-autoplay", if crate::mobile() { "Play more by the same artist" } else { "Autoplay similar songs" }, !p.autoplay_off, turn, cx)
         });
         let cards = match open {
             Tab::Look => self.look_tab(&p, cx),

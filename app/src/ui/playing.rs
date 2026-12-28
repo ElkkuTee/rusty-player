@@ -3,7 +3,7 @@ use crate::backend::Request;
 use crate::player::{Command, Entity};
 
 impl Model {
-    /// On Android the Spotify app always plays, so everything goes through Spotify.
+    /// On Android there is no Soloist. The web player there does what it can itself, and the rest goes through Spotify.
     pub(super) fn plays_elsewhere(&self) -> bool {
         crate::MOBILE || self.remote.is_some()
     }

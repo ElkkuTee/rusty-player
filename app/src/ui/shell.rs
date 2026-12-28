@@ -198,8 +198,6 @@ impl Shell {
                 if active {
                     m.look_for_music();
                     m.refresh_setup();
-                    m.find_spotify();
-                    m.back_from_spotify();
                     cx.notify();
                 }
                 m.request(Request::Focus(active));
@@ -235,7 +233,6 @@ impl Shell {
             // The window starts active, so nothing else asks for this the first time.
             model.update(cx, |m, _| {
                 m.look_for_music();
-                m.find_spotify();
             });
         }
         let feeder = model.downgrade();
@@ -292,9 +289,6 @@ impl Shell {
         cx.observe(&model, |this, model, cx| {
             if let Some(r) = model.update(cx, |m, _| m.go_to.take()) {
                 this.go(r, cx);
-            }
-            if let Some(order) = model.update(cx, |m, _| m.asleep.take()) {
-                this.ask_for_spotify(order, cx);
             }
             this.match_look(cx);
             cx.notify();

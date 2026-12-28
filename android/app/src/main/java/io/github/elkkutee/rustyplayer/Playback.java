@@ -42,8 +42,10 @@ public final class Playback extends Service {
         final String title, artist, cover;
         final long length, position, since;
         final boolean playing;
+        /** The hidden web player asks Android for the sound by itself. Asking here too would only silence it. */
+        final boolean web;
 
-        Song(String title, String artist, String cover, long length, long position, boolean playing) {
+        Song(String title, String artist, String cover, long length, long position, boolean playing, boolean web) {
             this.title = title;
             this.artist = artist;
             this.cover = cover;
@@ -51,6 +53,7 @@ public final class Playback extends Service {
             this.position = position;
             this.since = android.os.SystemClock.elapsedRealtime();
             this.playing = playing;
+            this.web = web;
         }
     }
 
@@ -73,9 +76,9 @@ public final class Playback extends Service {
     private static native void nativeAction(int what, long value);
 
     /** Called from Rust each time the song, the place in it or play and pause changes. */
-    public static void show(Context context, String title, String artist, String cover, long length, long position, boolean playing) {
+    public static void show(Context context, String title, String artist, String cover, long length, long position, boolean playing, boolean web) {
         Context app = context.getApplicationContext();
-        Song now = new Song(title, artist, cover, length, position, playing);
+        Song now = new Song(title, artist, cover, length, position, playing, web);
         MAIN.post(() -> {
             song = now;
             if (running != null) {
@@ -187,10 +190,14 @@ public final class Playback extends Service {
     }
 
     private void update() {
-        Song now = song != null ? song : new Song("", "", null, 0, 0, false);
+        Song now = song != null ? song : new Song("", "", null, 0, 0, false, false);
         MAIN.removeCallbacks(LEAVE);
         if (!now.playing) MAIN.postDelayed(LEAVE, PAUSED_FOR);
-        if (now.playing && !focused && !mix) {
+        if (now.web && focused) {
+            audio.abandonAudioFocusRequest(focus);
+            focused = resume = false;
+        }
+        if (now.playing && !now.web && !focused && !mix) {
             resume = false;
             focused = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
             if (!focused) nativeAction(PAUSE, 0);

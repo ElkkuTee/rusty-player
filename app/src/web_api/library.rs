@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use super::WebApi;
+use crate::player::Entity;
 
 pub const SMALL: u32 = 64;
 pub const LARGE: u32 = 300;
@@ -634,26 +635,31 @@ struct RFollowing {
     artists: Paging<RArtist>,
 }
 
+fn others_by(tracks: Vec<RTrack>, artist: &str, played: &str) -> Vec<String> {
+    let by = |t: &RTrack| t.artists.iter().any(|a| a.uri == artist);
+    tracks.into_iter().filter(|t| by(t) && !t.uri.is_empty() && t.uri != played).map(|t| t.uri).collect()
+}
+
+#[cfg(not(target_os = "android"))]
 #[derive(Deserialize)]
 struct RDevices {
     #[serde(default)]
     devices: Vec<RDevice>,
 }
 
+#[cfg(not(target_os = "android"))]
 #[derive(Deserialize)]
 struct RDevice {
     #[serde(default)]
     id: Option<String>,
     #[serde(default)]
     name: String,
-    #[serde(default, rename = "type")]
-    kind: String,
     #[serde(default)]
     is_active: bool,
 }
 
 /// Another PC can run Rusty Player on the same account. Then only the active one is surely this one, and the player is woken up first.
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[cfg(not(target_os = "android"))]
 fn own_device(devices: Vec<RDevice>) -> Option<String> {
     let mut own: Vec<_> = devices.into_iter().filter(|d| d.name == DEVICE_NAME && d.id.is_some()).collect();
     if own.len() > 1 {
@@ -662,18 +668,8 @@ fn own_device(devices: Vec<RDevice>) -> Option<String> {
     own.pop()?.id
 }
 
-/// On Android the normal Spotify app on the same phone plays. It goes by the phone's name, or is the only phone there is.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn this_phone(devices: Vec<RDevice>, names: &[String]) -> Option<RDevice> {
-    let mut phones: Vec<_> = devices.into_iter().filter(|d| d.id.is_some() && matches!(d.kind.as_str(), "Smartphone" | "Tablet")).collect();
-    if phones.len() > 1 {
-        let named = phones.iter().any(|d| names.contains(&d.name));
-        phones.retain(|d| if named { names.contains(&d.name) } else { d.is_active });
-    }
-    phones.pop()
-}
-
-pub const DEVICE_NAME: &str = "Rusty Player";
+/// A phone has its own name, so it is not mixed up with a PC of the same person.
+pub const DEVICE_NAME: &str = if crate::MOBILE { "Rusty Player phone" } else { "Rusty Player" };
 
 impl WebApi {
     async fn all<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<Vec<T>> {
@@ -913,27 +909,30 @@ impl WebApi {
         Ok(search_results(v))
     }
 
+    /// Songs by an artist, without the one that just played.
+    pub async fn more_by(&self, artist: &Entity, played: &str) -> Result<Vec<String>> {
+        let q = format!("artist:\"{}\"", artist.name().replace('"', ""));
+        let v: RSearch = self.get("/search", &[("q", q.as_str()), ("type", "track"), ("limit", "10")]).await?;
+        Ok(others_by(items(v.tracks).0, &artist.uri, played))
+    }
+
     async fn device(&self) -> Result<String> {
+        #[cfg(target_os = "android")]
+        return crate::web_player::device().ok_or_else(|| super::NotListed.into());
+        #[cfg(not(target_os = "android"))]
+        self.find_device().await
+    }
+
+    #[cfg(not(target_os = "android"))]
+    async fn find_device(&self) -> Result<String> {
         if let Some(id) = self.device.lock().expect("device lock").clone() {
             return Ok(id);
         }
         let d: RDevices = self.get("/me/player/devices", &[]).await?;
-        #[cfg(target_os = "android")]
-        let own = this_phone(d.devices, &crate::android::names()).and_then(|phone| {
-            crate::android::is_called(phone.name);
-            phone.id
-        });
-        #[cfg(not(target_os = "android"))]
         let own = own_device(d.devices);
         let id = own.ok_or(super::NotListed)?;
         *self.device.lock().expect("device lock") = Some(id.clone());
         Ok(id)
-    }
-
-    /// Whether the Spotify app on this phone is there for the account that is signed in.
-    pub async fn sees_this_phone(&self) -> bool {
-        *self.device.lock().expect("device lock") = None;
-        self.device().await.is_ok()
     }
 
     pub async fn wake_here(&self) -> Result<()> {
@@ -1022,7 +1021,7 @@ mod tests {
 
     #[test]
     fn two_pcs_with_the_same_name_are_told_apart() {
-        let device = |id: &str, name: &str, is_active| RDevice { id: Some(id.into()), name: name.into(), kind: String::new(), is_active };
+        let device = |id: &str, name: &str, is_active| RDevice { id: Some(id.into()), name: name.into(), is_active };
         assert_eq!(own_device(vec![device("p", "Phone", true), device("a", DEVICE_NAME, false)]).as_deref(), Some("a"));
         assert_eq!(own_device(vec![device("a", DEVICE_NAME, false), device("b", DEVICE_NAME, true)]).as_deref(), Some("b"));
         assert_eq!(own_device(vec![device("a", DEVICE_NAME, false), device("b", DEVICE_NAME, false)]), None, "it asks the player to wake up first");
@@ -1030,17 +1029,16 @@ mod tests {
     }
 
     #[test]
-    fn a_phone_finds_its_own_spotify_among_the_devices() {
-        let device = |id: &str, name: &str, kind: &str, is_active| RDevice { id: Some(id.into()), name: name.into(), kind: kind.into(), is_active };
-        let names = ["Mine".to_owned()];
-        let pc = || device("pc", "Mine", "Computer", true);
-        assert!(this_phone(vec![pc()], &names).is_none(), "Spotify has to be woken up first");
-        assert_eq!(this_phone(vec![pc(), device("a", "Galaxy", "Smartphone", false)], &names).map(|d| d.name).as_deref(), Some("Galaxy"));
-        let this_phone = |devices, names: &[String]| this_phone(devices, names).and_then(|d| d.id);
-        let two = |active| vec![device("a", "Old", "Smartphone", active), device("b", "Mine", "Smartphone", false)];
-        assert_eq!(this_phone(two(true), &names).as_deref(), Some("b"));
-        assert_eq!(this_phone(two(true), &[]).as_deref(), Some("a"));
-        assert_eq!(this_phone(two(false), &[]), None);
+    fn only_other_songs_by_the_artist_go_on() {
+        let v: RSearch = serde_json::from_str(
+            r#"{"tracks":{"items":[
+              {"uri":"t:old","artists":[{"uri":"a:1"}]},
+              {"uri":"t:cover","artists":[{"uri":"a:2"}]},
+              {"uri":"t:new","artists":[{"uri":"a:2"},{"uri":"a:1"}]}
+            ]}}"#,
+        )
+        .unwrap();
+        assert_eq!(others_by(items(v.tracks).0, "a:1", "t:old"), ["t:new"]);
     }
 
     #[test]

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>{NAME}</title></head>
+<body>
+<script>
+// WebPlayer.java opens this page, and web_player.rs hears what it says.
+const say = (what, more) => app.say(what, typeof more === 'string' ? more : JSON.stringify(more === undefined ? null : more));
+let player, up = false, loading = false, joining = false, waiting = [];
+
+function give(token) {
+  const now = waiting;
+  waiting = [];
+  now.forEach(take => take(token));
+}
+
+// Without internet the script doesn't come, so the next try loads it again.
+function load() {
+  if (loading) return;
+  loading = true;
+  const script = document.createElement('script');
+  script.src = 'https://sdk.scdn.co/spotify-player.js';
+  script.onerror = () => { loading = false; script.remove(); say('offline', ''); };
+  document.head.append(script);
+}
+
+async function join() {
+  if (!player) return load();
+  if (up || joining) return;
+  joining = true;
+  const ok = await player.connect();
+  joining = false;
+  if (!ok) say('refused', '');
+}
+
+// The same shape as what Spotify's Web API says about a device.
+function told(s) {
+  const song = s && s.track_window.current_track;
+  if (!song) return null;
+  return {
+    device: { name: '{NAME}' },
+    is_playing: !s.paused,
+    progress_ms: s.position,
+    timestamp: s.timestamp,
+    shuffle_state: s.shuffle,
+    repeat_state: ['off', 'context', 'track'][s.repeat_mode],
+    item: { uri: song.uri, name: song.name, duration_ms: song.duration_ms, artists: song.artists, album: song.album },
+    last: !s.track_window.next_tracks.length,
+  };
+}
+
+window.onSpotifyWebPlaybackSDKReady = () => {
+  player = new Spotify.Player({
+    name: '{NAME}',
+    volume: 1,
+    getOAuthToken: take => { waiting.push(take); say('token', ''); },
+  });
+  player.addListener('ready', d => { up = true; say('ready', d.device_id); });
+  player.addListener('not_ready', () => { up = false; say('not_ready', ''); });
+  for (const e of ['initialization_error', 'authentication_error', 'account_error', 'playback_error'])
+    player.addListener(e, d => say(e, d.message));
+  player.addListener('autoplay_failed', () => say('autoplay_failed', ''));
+  player.addListener('player_state_changed', s => say('state', told(s)));
+  join();
+};
+load();
+</script>
+</body>
+</html>

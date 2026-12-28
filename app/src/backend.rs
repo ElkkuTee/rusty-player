@@ -5,7 +5,7 @@ use crate::files::player::Order;
 use crate::jam::auth::Plan;
 use crate::nav::{Route, id_of};
 use crate::player::soloist::{self, Control, Update};
-use crate::player::Command;
+use crate::player::{Command, Entity};
 use crate::{cache, jam, setup};
 use crate::web_api::WebApi;
 use crate::web_api::player::{Device, Remote};
@@ -30,8 +30,6 @@ pub enum Request {
     SignIn,
     PairPlayer,
     SignOut,
-    /// Wakes the Spotify app on this phone and tells whether it answers.
-    FindSpotify,
     CheckSaved(String),
     SetSaved(String, bool),
     Unlike(Vec<String>),
@@ -39,6 +37,8 @@ pub enum Request {
     LoadPage(Route),
     LoadHome,
     Search(String),
+    /// More songs by this artist, to go on after that song.
+    MoreBy(Entity, String),
     PlayIn(crate::start::Order),
     LookRemote,
     Remote(Command),
@@ -91,9 +91,11 @@ pub enum Msg {
     Notice(String),
     Started(u64),
     NotStarted(u64, Option<String>),
-    /// The Spotify app on this phone does not answer. With the song that should have played, or none when the last one should go on.
-    SpotifyAsleep(Option<crate::start::Order>),
-    SpotifyFound(bool),
+    /// The player on Android played this song and has nothing after it.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    ListEnded(Entity),
+    /// What can play after that song.
+    MoreSongs(String, Vec<String>),
     Created { uri: String, name: String, added: Vec<String> },
     DeleteFailed(String),
     Devices(Vec<Device>),
@@ -201,7 +203,9 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
     let _ = out.send(Msg::Auth { signed_in: !api.signed_out().await, error: None }).await;
     let (focus_tx, focus_rx) = tokio::sync::watch::channel(true);
     tokio::spawn(poll_remote(api.clone(), out.clone(), focus_rx));
-    get_spotify_ready(&api);
+    #[cfg(target_os = "android")]
+    crate::web_player::listen(api.clone(), http.clone(), out.clone());
+    get_player_ready(&api);
     let (play_tx, play_rx) = async_channel::unbounded();
     let door = crate::start::Spotify { api: api.clone(), player: ctl_tx.clone() };
     tokio::spawn(crate::start::run(door, play_rx, ctl_tx.clone(), out.clone()));
@@ -317,7 +321,7 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
             Request::Focus(active) => {
                 let _ = focus_tx.send(active);
                 if active {
-                    get_spotify_ready(&api);
+                    get_player_ready(&api);
                 }
             }
             Request::PlayIn(order) => {
@@ -350,6 +354,8 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
                 shelf.clear();
                 let _ = out.send(Msg::Files(Vec::new())).await;
                 tokio::spawn(async move {
+                    #[cfg(target_os = "android")]
+                    crate::web_player::stop();
                     api.sign_out().await;
                     let res = soloist::while_stopped(&ctl, setup::forget_everything()).await;
                     let _ = out.send(Msg::Forgotten(res.map_err(|e| e.to_string()))).await;
@@ -435,8 +441,8 @@ async fn look_soon(api: &WebApi, out: &async_channel::Sender<Msg>) {
     }
 }
 
-/// Starts the Spotify app on this phone ahead of the first song, so that one does not have to wait.
-fn get_spotify_ready(api: &WebApi) {
+/// Connects the player on a phone ahead of the first song, so that one does not have to wait.
+fn get_player_ready(api: &WebApi) {
     if !crate::MOBILE {
         return;
     }
@@ -444,27 +450,15 @@ fn get_spotify_ready(api: &WebApi) {
     tokio::spawn(async move {
         if !api.signed_out().await {
             #[cfg(target_os = "android")]
-            crate::android::wake_spotify();
+            crate::web_player::start();
         }
     });
 }
 
-async fn find_spotify(api: &WebApi) -> bool {
-    #[cfg(target_os = "android")]
-    crate::android::wake_spotify();
-    for wait in crate::start::PHONE_WAITS {
-        if api.sees_this_phone().await {
-            return true;
-        }
-        tokio::time::sleep(wait).await;
-    }
-    api.sees_this_phone().await
-}
-
-/// Goes on with the last song, also when Spotify was asleep.
+/// Goes on with the last song, also when the player has to connect first.
 async fn play_on_this_phone(api: &WebApi) -> anyhow::Result<()> {
     #[cfg(target_os = "android")]
-    crate::android::wake_spotify();
+    crate::web_player::start();
     let mut last = crate::web_api::NotListed.into();
     for wait in crate::start::PHONE_WAITS {
         tokio::time::sleep(wait).await;
@@ -480,6 +474,10 @@ async fn web(api: WebApi, req: Request, out: async_channel::Sender<Msg>) {
     let was_signed_in = !api.signed_out().await;
     match req {
         Request::Remote(cmd) => {
+            #[cfg(target_os = "android")]
+            if crate::web_player::does(&cmd) {
+                return;
+            }
             let mut done = api.remote_command(&cmd).await;
             if crate::MOBILE && done.is_err() && cmd == (crate::player::Command::Play { uri: None }) {
                 done = play_on_this_phone(&api).await;
@@ -487,7 +485,8 @@ async fn web(api: WebApi, req: Request, out: async_channel::Sender<Msg>) {
             match done {
                 Ok(()) if changes_the_song(&cmd) => look_soon(&api, &out).await,
                 Ok(()) => {}
-                Err(e) if e.is::<crate::web_api::NotListed>() => drop(out.send(Msg::SpotifyAsleep(None)).await),
+                #[cfg(target_os = "android")]
+                Err(e) if e.is::<crate::web_api::NotListed>() => drop(out.send(Msg::Notice(format!("The song did not start. {}", crate::web_player::trouble()))).await),
                 Err(e) => drop(out.send(Msg::Notice(format!("{} did not respond: {e}", if crate::MOBILE { "Spotify" } else { "The other device" }))).await),
             }
         }
@@ -506,10 +505,6 @@ async fn web(api: WebApi, req: Request, out: async_channel::Sender<Msg>) {
                 let _ = out.send(Msg::Remote(r)).await;
             }
         }
-        Request::FindSpotify => {
-            let found = find_spotify(&api).await;
-            let _ = out.send(Msg::SpotifyFound(found)).await;
-        }
         Request::LookRemote if crate::MOBILE => look_soon(&api, &out).await,
         Request::LookRemote => {
             if let Ok(r) = api.remote_state().await {
@@ -517,6 +512,8 @@ async fn web(api: WebApi, req: Request, out: async_channel::Sender<Msg>) {
             }
         }
         Request::SignOut => {
+            #[cfg(target_os = "android")]
+            crate::web_player::stop();
             api.sign_out().await;
             crate::jam::auth::forget();
             cache::clear();
@@ -524,6 +521,8 @@ async fn web(api: WebApi, req: Request, out: async_channel::Sender<Msg>) {
             return;
         }
         Request::ClientIdChanged => {
+            #[cfg(target_os = "android")]
+            crate::web_player::stop();
             api.sign_out().await;
             cache::clear();
             let _ = out.send(Msg::Auth { signed_in: false, error: None }).await;
@@ -588,6 +587,10 @@ async fn web(api: WebApi, req: Request, out: async_channel::Sender<Msg>) {
                 return;
             }
             cached_then_fresh(&out, cache::PROFILE, cache::PROFILE_AGE, api.profile(), Msg::Profile, Msg::ProfileFailed).await;
+        }
+        Request::MoreBy(artist, after) => {
+            let more = api.more_by(&artist, &after).await.inspect_err(|e| eprintln!("more songs: {e}")).unwrap_or_default();
+            let _ = out.send(Msg::MoreSongs(after, more)).await;
         }
         Request::Search(q) => {
             if let Ok(r) = api.search(&q).await {
@@ -779,8 +782,11 @@ async fn sign_in(api: &WebApi, http: &reqwest::Client, out: &async_channel::Send
             Ok(()) => {
                 welcome = !api.me().await.is_err_and(|e| not_on_the_list(&e));
                 if !welcome {
+                    #[cfg(target_os = "android")]
+                    crate::web_player::stop();
                     api.sign_out().await;
                 }
+                get_player_ready(api);
                 let error = (!welcome).then(|| NOT_ON_THE_LIST.to_owned());
                 let _ = out.send(Msg::Auth { signed_in: welcome, error }).await;
             }
@@ -838,13 +844,15 @@ fn next_poll(remote: Option<&Remote>, focused: bool) -> Option<u64> {
 async fn poll_remote(api: WebApi, out: async_channel::Sender<Msg>, mut focus: tokio::sync::watch::Receiver<bool>) {
     loop {
         let mut remote = None;
-        if !api.signed_out().await
-            && let Ok(r) = api.remote_state().await
-        {
+        let signed_in = !api.signed_out().await;
+        if signed_in && let Ok(r) = api.remote_state().await {
             remote = r.clone();
             if out.send(Msg::Remote(r)).await.is_err() {
                 break;
             }
+        }
+        if signed_in && api.signed_out().await {
+            let _ = out.send(Msg::Auth { signed_in: false, error: None }).await;
         }
         let Some(secs) = next_poll(remote.as_ref(), *focus.borrow_and_update()) else {
             if focus.wait_for(|active| *active).await.is_err() {
@@ -862,7 +870,7 @@ async fn poll_remote(api: WebApi, out: async_channel::Sender<Msg>, mut focus: to
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::player::{Decorations, Entity, EntityPlayback, Position, Status};
+    use crate::player::{Decorations, EntityPlayback, Position, Status};
 
     #[test]
     fn a_refusal_is_told_apart_from_a_lost_connection() {

@@ -27,6 +27,8 @@ mod tray;
 mod ui;
 mod update;
 mod web_api;
+#[cfg(target_os = "android")]
+mod web_player;
 
 use gpui::{App, Application, TitlebarOptions, WindowOptions, prelude::*, px, size};
 

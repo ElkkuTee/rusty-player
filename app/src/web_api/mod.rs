@@ -118,6 +118,12 @@ impl WebApi {
         }
     }
 
+    /// A token that works right now, for Spotify's web player.
+    #[cfg(target_os = "android")]
+    pub async fn token(&self, renew: bool) -> Result<String> {
+        self.access(renew).await
+    }
+
     async fn call(
         &self,
         method: Method,

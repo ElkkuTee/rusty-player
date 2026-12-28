@@ -37,7 +37,7 @@ pub enum Step {
 
 impl Step {
     pub const ALL: &[Step] = if crate::MOBILE {
-        &[Step::Account, Step::Create, Step::ClientId, Step::SignIn, Step::Connect]
+        &[Step::Account, Step::Create, Step::ClientId, Step::SignIn]
     } else {
         &[Step::Account, Step::Create, Step::ClientId, Step::Key, Step::SignIn, Step::Connect]
     };

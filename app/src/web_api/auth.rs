@@ -11,6 +11,12 @@ pub const REDIRECT_URI: &str = "http://127.0.0.1:8989/login";
 const LISTEN_ADDR: &str = "127.0.0.1:8989";
 const AUTHORIZE_URL: &str = "https://accounts.spotify.com/authorize";
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
+/// Spotify's web player on Android needs `streaming`.
+#[cfg(target_os = "android")]
+const SCOPES: &str = "streaming user-read-private user-read-email user-read-playback-state user-modify-playback-state \
+user-library-read user-library-modify playlist-read-private playlist-modify-private playlist-modify-public \
+user-read-recently-played user-follow-read user-follow-modify user-top-read playlist-read-collaborative";
+#[cfg(not(target_os = "android"))]
 const SCOPES: &str = "user-read-private user-read-email user-read-playback-state user-modify-playback-state \
 user-library-read user-library-modify playlist-read-private playlist-modify-private playlist-modify-public \
 user-read-recently-played user-follow-read user-follow-modify user-top-read playlist-read-collaborative";
@@ -44,6 +50,14 @@ struct TokenResponse {
     access_token: String,
     refresh_token: Option<String>,
     expires_in: u64,
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+/// Before 2.1 the Android app didn't play songs itself, so an older sign-in doesn't allow it.
+fn allows_enough(wanted: &str, given: Option<&str>) -> bool {
+    let plays = |scopes: &str| scopes.split(' ').any(|s| s == "streaming");
+    !plays(wanted) || given.is_none_or(plays)
 }
 
 pub fn now_secs() -> u64 {
@@ -269,6 +283,9 @@ pub async fn refresh(http: &reqwest::Client, client_id: &str, tokens: &Tokens) -
         return Err(RefreshError::Network(anyhow!("refresh failed: {status}")));
     }
     let t: TokenResponse = res.json().await.map_err(|e| RefreshError::Network(e.into()))?;
+    if !allows_enough(SCOPES, t.scope.as_deref()) {
+        return Err(RefreshError::Refused);
+    }
     Ok(Tokens {
         access: t.access_token,
         refresh: t.refresh_token.unwrap_or_else(|| tokens.refresh.clone()),
@@ -279,6 +296,14 @@ pub async fn refresh(http: &reqwest::Client, client_id: &str, tokens: &Tokens) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_sign_in_has_to_allow_playing_first() {
+        assert!(!allows_enough("streaming user-top-read", Some("user-top-read user-read-email")));
+        assert!(allows_enough("streaming user-top-read", Some("user-top-read streaming")));
+        assert!(allows_enough("streaming", None), "Spotify didn't say");
+        assert!(allows_enough("user-top-read", Some("user-top-read")), "a PC doesn't need it");
+    }
 
     #[test]
     fn challenge_matches_rfc7636() {

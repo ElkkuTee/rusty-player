@@ -74,8 +74,6 @@ pub struct State {
     free: bool,
     unsure: bool,
     account_error: Option<String>,
-    /// Whether the app is looking for Spotify on this phone.
-    looking: bool,
     pub(super) shown: Option<Step>,
 }
 
@@ -191,22 +189,6 @@ impl Model {
     pub(super) fn signed_in_by_hand(&mut self) {
         self.prefs.connect_left = self.playback.logged_in != Some(true);
         self.prefs.save();
-        self.find_spotify();
-    }
-
-    /// On a phone the last step is done as soon as the Spotify app answers.
-    pub(super) fn find_spotify(&mut self) {
-        if crate::mobile() && !self.setup.looking && self.open_step() == Some(Step::Connect) {
-            self.setup.looking = true;
-            self.request(Request::FindSpotify);
-        }
-    }
-
-    pub(super) fn spotify_found(&mut self, found: bool) {
-        self.setup.looking = false;
-        if found {
-            self.connect_done();
-        }
     }
 
     pub(super) fn connect_done(&mut self) {
@@ -423,7 +405,6 @@ fn title(step: Step) -> &'static str {
         Step::ClientId => "Copy your Client ID",
         Step::Key => "Add your player key",
         Step::SignIn => "Allow access",
-        Step::Connect if crate::mobile() => "Connect Spotify",
         Step::Connect => "Connect the player",
     }
 }
@@ -603,19 +584,7 @@ impl Shell {
                 let failed = self.model.read(cx).playback.auth_error.clone();
                 let go = button("setup-sign-in", if waiting { WAITING } else { "Allow" }, true)
                     .on_click(cx.listener(|this, _, _, cx| this.edit_setup(cx, Model::sign_in)));
-                body.child(hint("Lets your new app show your library.")).child(go).children(failed.map(error))
-            }
-            Step::Connect if crate::mobile() => {
-                let body = body.child(hint("The Spotify app plays the music here, so you don't need a player key."));
-                if self.model.read(cx).setup.looking {
-                    return body.child(hint("Looking for Spotify…"));
-                }
-                let skip = quiet_button("setup-skip", "Skip for now").on_click(cx.listener(|this, _, _, cx| this.edit_setup(cx, Model::connect_done)));
-                body.child(point(1, "Open Spotify on this phone."))
-                    .child(point(2, "Check that it has the same account."))
-                    .child(point(3, "Come back here."))
-                    .child(button("setup-spotify", "Open Spotify", true).debug_selector(|| "setup-spotify".into()).on_click(|_, _, _| super::open_spotify()))
-                    .child(skip)
+                body.child(hint(if crate::mobile() { "Lets the app show your library and play your songs." } else { "Lets your new app show your library." })).child(go).children(failed.map(error))
             }
             Step::Connect if !self.model.read(cx).playback.pairing_ended => body.child(hint("Connecting by itself…")),
             Step::Connect => {

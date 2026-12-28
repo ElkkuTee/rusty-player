@@ -183,11 +183,9 @@ pub struct Model {
     jam_links_seen: HashSet<String>,
     jam_then_add: Option<String>,
     radio_for: Option<starting::Radio>,
+    /// The last song of a list that is over, while the app looks for more.
+    ended: Option<String>,
     starting: Option<starting::Starting>,
-    /// Spotify did not answer on this phone, and the person has to hear about it.
-    asleep: Option<Option<crate::start::Order>>,
-    /// What plays when the person comes back from opening Spotify.
-    after_spotify: Option<Option<crate::start::Order>>,
     skipping: Option<starting::Skipping>,
     orders: u64,
     members: HashMap<String, (String, HashSet<String>)>,
@@ -271,9 +269,8 @@ impl Model {
             jam_links_seen: HashSet::new(),
             jam_then_add: None,
             radio_for: None,
+            ended: None,
             starting: None,
-            asleep: None,
-            after_spotify: None,
             skipping: None,
             orders: 0,
             members: HashMap::new(),
@@ -398,7 +395,8 @@ impl Model {
             return;
         }
         let lone = context.is_none() && uris.len() == 1 && uris[0] == track;
-        if lone && !self.prefs.autoplay_off && !self.jam_live() {
+        // Spotify refuses this search from Android. More by the artist comes after the song there.
+        if lone && !crate::mobile() && !self.prefs.autoplay_off && !self.jam_live() {
             let sign_in = !self.prefs.radio_asked;
             if sign_in {
                 self.prefs.radio_asked = true;
@@ -454,7 +452,7 @@ impl Model {
             self.sync_queue();
         } else if was {
             if crate::mobile() {
-                // Spotify is gone, and the music with it.
+                // The player lost its song, and the music with it.
                 let position_ms = self.heard().1;
                 self.playback.position = Position { position_ms, timestamp_ms: now_ms(), ..self.playback.position };
                 self.playback.status = crate::player::Status::Paused;
@@ -1052,8 +1050,8 @@ impl Model {
             Msg::Radio(track, playlist) => self.radio_arrived(track, playlist),
             Msg::Search(q, r) => self.search = Some((q, r)),
             Msg::Notice(text) => self.show_notice(text, cx),
-            Msg::SpotifyAsleep(order) => self.spotify_asleep(order),
-            Msg::SpotifyFound(found) => self.spotify_found(found),
+            Msg::ListEnded(song) => self.list_ended(song, cx),
+            Msg::MoreSongs(after, uris) => self.more_arrived(after, uris, cx),
             msg @ (Msg::UpdateChecked(_) | Msg::UpdateProgress(_) | Msg::UpdateInstalled(_)) => self.update_message(msg, cx),
             msg @ (Msg::Met(_) | Msg::InstallProgress(_) | Msg::PlayerInstalled(_) | Msg::KeySaved(_) | Msg::Forgotten(_)) => {
                 match &msg {
@@ -1089,11 +1087,6 @@ impl Model {
 #[cfg(not(target_os = "android"))]
 pub fn open_page(url: &str, cx: &mut gpui::App) {
     cx.open_url(url);
-}
-
-fn open_spotify() {
-    #[cfg(target_os = "android")]
-    crate::android::open_spotify();
 }
 
 /// Gpui can't open the browser on Android.

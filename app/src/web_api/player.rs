@@ -90,6 +90,9 @@ struct RState {
     repeat_state: String,
     #[serde(default)]
     item: Option<RItem>,
+    /// Only the web player says this: nothing comes after the song.
+    #[serde(default)]
+    last: bool,
 }
 
 fn named(uri: &str, name: &str) -> Entity {
@@ -136,6 +139,27 @@ fn remote(s: RState) -> Remote {
     }
 }
 
+/// What the web player on Android says about itself, and whether its list ends with this song.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn from_web_player(said: &str) -> Option<(Remote, bool)> {
+    let s: RState = serde_json::from_str::<Option<RState>>(said).ok()??;
+    let last = s.last;
+    Some((remote(s), last))
+}
+
+/// The web player goes back here when its list is over.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn at_the_start(r: &Remote, uri: &str) -> bool {
+    r.status == Status::Paused && r.position.position_ms == 0. && r.item.as_ref().is_some_and(|i| i.uri == uri)
+}
+
+/// Whether this song can be over. One that only starts to load also stops at 0:00 for a moment.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn ends(was: &Remote, uri: &str, skipped: bool) -> bool {
+    let played = skipped || was.position.position_ms >= 3000.;
+    was.status == Status::Playing && played && was.item.as_ref().is_some_and(|i| i.uri == uri)
+}
+
 impl WebApi {
     pub async fn devices(&self) -> Result<Vec<Device>> {
         #[derive(Deserialize)]
@@ -157,6 +181,10 @@ impl WebApi {
     }
 
     pub async fn remote_state(&self) -> Result<Option<Remote>> {
+        #[cfg(target_os = "android")]
+        if let Some(playing) = crate::web_player::now() {
+            return Ok(Some(playing));
+        }
         let res = self.call(Method::GET, "/me/player", &[("additional_types", "episode")], None).await?;
         let bytes = res.bytes().await?;
         if bytes.is_empty() {
@@ -194,6 +222,33 @@ impl WebApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_web_player_tells_what_plays() {
+        let said = |paused: bool, last: bool| {
+            format!(
+                r#"{{"device":{{"name":"Rusty Player phone"}},"is_playing":{},"progress_ms":1500,"timestamp":1,"shuffle_state":true,"repeat_state":"context",
+                    "item":{{"uri":"spotify:track:t","name":"T","duration_ms":200000,"artists":[{{"name":"A","uri":"spotify:artist:a"}}],
+                      "album":{{"uri":"spotify:album:b","name":"B","images":[{{"url":"mid","height":300,"width":300}},{{"url":"small","height":64,"width":64}},{{"url":"big","height":640,"width":640}}]}}}},
+                    "last":{last}}}"#,
+                !paused
+            )
+        };
+        let (r, last) = from_web_player(&said(false, false)).unwrap();
+        let item = r.item.unwrap();
+        assert_eq!((r.status, last, r.position.position_ms), (Status::Playing, false, 1500.));
+        assert_eq!((item.name(), item.artists().as_str(), item.album(), item.cover("large"), item.duration_ms()), ("T", "A", "B", Some("big"), 200_000.));
+        assert!(r.options.shuffle && r.options.repeat == Repeat::Context);
+        let (r, last) = from_web_player(&said(true, true)).unwrap();
+        assert!(r.status == Status::Paused && last);
+        assert!(from_web_player("null").is_none(), "another device plays");
+        let at = |paused: bool, ms: &str| from_web_player(&said(paused, true).replace("1500", ms)).unwrap().0;
+        assert!(at_the_start(&at(true, "0"), "spotify:track:t") && !at_the_start(&at(false, "0"), "spotify:track:t"));
+        assert!(ends(&at(false, "199000"), "spotify:track:t", false), "the song was over");
+        assert!(!ends(&at(false, "200"), "spotify:track:t", false), "it only starts to load");
+        assert!(ends(&at(false, "200"), "spotify:track:t", true), "the person skipped it");
+        assert!(!ends(&at(false, "199000"), "spotify:track:other", false));
+    }
 
     #[test]
     fn remote_state_maps_to_player_entity() {
