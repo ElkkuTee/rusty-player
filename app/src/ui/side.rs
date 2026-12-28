@@ -12,6 +12,7 @@ use super::shell::{EDGE, SIDE_W};
 use super::leave::Leavings;
 use super::{Model, SideTab, art, icon, label, theme};
 use super::zoom::px;
+use super::touch::Hot as _;
 use crate::backend::Request;
 use crate::player::QueueEntry;
 use crate::queue::Held;
@@ -26,7 +27,8 @@ const DEV_MAX: f32 = 320.;
 const TABS: [(SideTab, &str); 3] = [(SideTab::Playing, "Playing"), (SideTab::Queue, "Queue"), (SideTab::Recent, "Recently played")];
 
 pub(super) fn devices_visible(m: &Model) -> f32 {
-    let rows = m.devices.len().max(2) as f32;
+    // The words for an empty list need the room of two.
+    let rows = if m.devices.is_empty() { 2 } else { m.devices.len() } as f32;
     2. * DEV_PAD + (DEV_HEAD + rows * DEV_ROW).min(DEV_MAX) + m.jam_h.get()
 }
 
@@ -161,8 +163,11 @@ impl Side {
             .child(art(cover, px(art_w()), px(22.)))
             .child(div().absolute().top(px(10.)).right(px(10.)).when(!phone, |d| d.opacity(0.).group_hover("side-art", |s| s.opacity(1.))).child(close));
         let picture = if phone { div().flex_1().flex().items_center().justify_center().child(picture) } else { picture };
+        // The device list comes up over the words on a phone and would cut them in half.
+        let covered = phone && self.model.read(cx).devices_open;
         let words = div()
-            .px(px(4.))
+            .when(covered, |d| d.opacity(0.))
+            .px(px(if phone { 0. } else { 4. }))
             .pt(px(8.))
             .flex_none()
             .flex()
@@ -225,7 +230,7 @@ impl Side {
                     .px(px(6.))
                     .rounded(px(10.))
                     .cursor_pointer()
-                    .hover(|s| s.bg(theme::raised()))
+                    .hot(theme::raised())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.model.update(cx, |m, cx| {
                             match tap {
@@ -264,9 +269,9 @@ impl Side {
                             div()
                                 .id(("held-remove", n))
                                 .flex_none()
-                                .p(px(6.))
-                                .rounded(px(8.))
-                                .hover(|s| s.bg(theme::panel()))
+                                .p(px(if crate::mobile() { 12. } else { 6. }))
+                                .rounded(px(if crate::mobile() { 19. } else { 8. }))
+                                .hot(theme::panel())
                                 .child(icon("close", 14., theme::text_2()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
@@ -356,7 +361,10 @@ impl Side {
             )
             .children(devices.into_iter().enumerate().map(|(i, d)| {
                 let target = d.id.clone();
-                let name = if playback.is_this_device(&d.name) { if crate::mobile() { "This phone" } else { "This computer" }.to_owned() } else { d.name.clone() };
+                let here = playback.is_this_device(&d.name);
+                let name = if here { if crate::mobile() { "This phone" } else { "This computer" }.to_owned() } else { d.name.clone() };
+                // Spotify takes the player on a phone for a computer, because it is a web page.
+                let kind = if here && crate::mobile() { "Phone".to_owned() } else { d.kind.clone() };
                 div()
                     .id(("device", i))
                     .h(px(DEV_ROW))
@@ -367,7 +375,7 @@ impl Side {
                     .gap(px(12.))
                     .rounded(px(10.))
                     .cursor_pointer()
-                    .hover(|s| s.bg(theme::raised()))
+                    .hot(theme::raised())
                     .child(super::icon("devices", 18., if d.active { theme::accent() } else { theme::text_2() }))
                     .child(
                         div()
@@ -375,7 +383,7 @@ impl Side {
                             .flex_col()
                             .min_w_0()
                             .child(label(name, 14., FontWeight::SEMIBOLD, if d.active { theme::accent() } else { theme::text() }))
-                            .child(label(d.kind.clone(), 12., FontWeight::NORMAL, theme::text_2())),
+                            .child(label(kind, 12., FontWeight::NORMAL, theme::text_2())),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.model.update(cx, |m, cx| {
@@ -443,7 +451,7 @@ impl Side {
         let head = (tab != SideTab::Playing)
             .then(|| div().relative().flex_none().flex().items_center().gap(px(8.)).child(self.tabs(window, cx)).child(Self::close_button("side-close", cx)));
         let glow = if tab == SideTab::Playing && !phone { self.glow(36., 30., cx) } else { None };
-        let list = div().id("side-body").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(8.)).when(phone, |d| d.mx(px(-GLOW_ROOM)).px(px(GLOW_ROOM))).children(body);
+        let list = div().id("side-body").flex_1().min_h_0().overflow_y_scroll().children(super::touch::rides("side-body")).flex().flex_col().gap(px(8.)).when(phone, |d| d.mx(px(-GLOW_ROOM)).px(px(GLOW_ROOM))).children(body);
         let list = div().relative().flex_1().min_h_0().flex().flex_col().child(list);
         div()
             .relative()

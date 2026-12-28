@@ -21,6 +21,8 @@ use super::setup::Door;
 use super::zoom::px;
 
 pub(super) const GAP: f32 = 8.0;
+/// What stays visible below the field someone types in, which is mostly its button.
+const BELOW_FIELD: f32 = 72.;
 pub(super) const EDGE: f32 = 12.;
 pub(super) const RAIL_W: f32 = 68.;
 const STRIP: f32 = 56.;
@@ -145,7 +147,12 @@ pub struct Shell {
     pub(super) list_scroll: gpui::ListState,
     pub(super) folded: bool,
     pub(super) main_scroll: gpui::ScrollHandle,
-    wheel: super::scroll::Wheel,
+    pub(super) wheel: super::scroll::Wheel,
+    pub(super) climb: super::scroll::Climb,
+    pub(super) dialog_scroll: gpui::ScrollHandle,
+    /// How high the keyboard was, and the field that was moved above it.
+    keys: f32,
+    kept: Option<(FocusHandle, f32)>,
     pub(super) bar_held: Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     pub(super) list_view: Rc<Vec<usize>>,
     pub(super) list_gone: super::leave::Leavings<(usize, crate::web_api::library::Track)>,
@@ -230,6 +237,12 @@ impl Shell {
         }
         if crate::mobile() {
             Self::take_back(cx);
+            #[cfg(target_os = "android")]
+            cx.spawn(async move |this, cx| {
+                let changes = crate::android::cover_changes();
+                while changes.recv().await.is_ok() && this.update(cx, |_: &mut Self, cx| cx.notify()).is_ok() {}
+            })
+            .detach();
             // The window starts active, so nothing else asks for this the first time.
             model.update(cx, |m, _| {
                 m.look_for_music();
@@ -341,6 +354,10 @@ impl Shell {
             folded: false,
             main_scroll: gpui::ScrollHandle::new(),
             wheel: Default::default(),
+            climb: Default::default(),
+            dialog_scroll: gpui::ScrollHandle::new(),
+            keys: 0.,
+            kept: None,
             bar_held: Rc::default(),
             list_view: Rc::default(),
             list_gone: Default::default(),
@@ -441,6 +458,37 @@ impl Shell {
         })
     }
 
+    /// Keeps the field someone types in above the keyboard, and leaves it when the keyboard goes away.
+    fn follow_keys(&mut self, keys: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.keys, keys);
+        let Some((field, place)) = super::text_input::typing(window) else {
+            self.kept = None;
+            return;
+        };
+        if before > 0. && keys == 0. {
+            return window.focus(&self.focus, cx);
+        }
+        let now = Some((field, keys));
+        if keys == 0. || self.kept == now {
+            return;
+        }
+        self.kept = now;
+        let hidden = place.bottom() + px(BELOW_FIELD + keys) - window.viewport_size().height;
+        if hidden > gpui::px(0.) {
+            let scroll = if self.dialog.is_some() { &self.dialog_scroll } else { &self.main_scroll };
+            scroll.set_offset(scroll.offset() - gpui::point(gpui::px(0.), hidden));
+        }
+    }
+
+    /// Someone who scrolls through what they searched for is done typing.
+    fn read_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let lists = [&self.search, &self.filter, &self.lib_search, &self.add_search];
+        if self.keys > 0. && lists.iter().any(|input| input.read(cx).focus_handle(cx).is_focused(window)) {
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
     fn reset_page_state(&mut self, cx: &mut Context<Self>) {
         self.stop_recording(cx);
         self.sort = Sort::default();
@@ -450,6 +498,7 @@ impl Shell {
         self.list_scroll.reset(0);
         self.main_scroll.set_offset(gpui::Point::default());
         self.wheel.stop();
+        self.climb.stop();
         self.list_view = Rc::default();
         self.list_gone.clear();
     }
@@ -586,8 +635,8 @@ impl Shell {
                     this.profile.dismiss();
                     cx.notify();
                 });
-                let list = super::library::dropping("profile-drop", open, super::menu::PROFILE_H, list, out);
-                div().absolute().top(px(40. - super::menu::PROFILE_H)).left(px(54.)).child(list)
+                let list = super::library::dropping("profile-drop", open, super::menu::profile_h(), list, out);
+                div().absolute().top(px(40. - super::menu::profile_h())).left(px(54.)).child(list)
             });
             div()
                 .relative()
@@ -705,6 +754,7 @@ impl Render for Shell {
         let phone = space.phone;
         if crate::mobile() {
             self.tell_phone(phone, cx);
+            self.follow_keys(space.keys, window, cx);
         }
         let (above, right, below, left) = space.covered;
         let room = super::zoom::unpx(window.viewport_size().width) - EDGE - RAIL_W - GAP - left - right;
@@ -771,13 +821,20 @@ impl Render for Shell {
         let strip = self.top_strip(window, cx).into_any_element();
         let reading = self.lyrics.full;
         let full = reading.then(|| div().relative().size_full().occlude().child(self.lyrics_page(true, window, cx)));
-        let menu = self.menu_layer(cx);
+        let menu = self.menu_layer(window, cx);
         let dialog = self.dialog_layer(window, cx);
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
         let me = cx.entity().downgrade();
         let blur = gpui::canvas(|_, _, _| (), move |_, _, window, _| {
+            let reader = me.clone();
+            window.on_mouse_event(move |ev: &gpui::ScrollEvent, phase, window, cx| {
+                let moves = matches!(ev.delta, gpui::ScrollDelta::Pixels(by) if by != gpui::Point::default());
+                if phase == gpui::DispatchPhase::Capture && ev.source == gpui::ScrollSource::Touch && moves {
+                    reader.update(cx, |this, cx| this.read_on(window, cx)).ok();
+                }
+            });
             let me = me.clone();
             window.on_mouse_event(move |ev: &gpui::MouseDownEvent, phase, window, cx| {
                 if phase != gpui::DispatchPhase::Capture {
@@ -804,8 +861,8 @@ impl Render for Shell {
             row(if picking { space.floor + 60. } else { space.floor }).child(super::menu::reveal(pill, SharedString::from(format!("toast|{t}")), 8.))
         });
         let player_w = (stage_w * 0.855).max((stage_w - 2. * EDGE).min(880.)).min(1240.);
-        let player = (door == Door::App).then(|| row(PLAYER_BOTTOM + below).child(div().debug_selector(|| "player".into()).w(px(player_w)).occlude().child(self.bar.clone())));
-        let root = div().id("root").child(blur).child(self.wheel.catch()).child(super::touch::menus());
+        let player = (door == Door::App).then(|| row(PLAYER_BOTTOM + space.low).child(div().debug_selector(|| "player".into()).w(px(player_w)).occlude().children(super::touch::steady()).child(self.bar.clone())));
+        let root = div().id("root").child(super::touch::fingers()).child(self.climb.catch()).child(blur).child(self.wheel.catch());
         if phone {
             let bare = door != Door::App && !(matches!(door, Door::Setup(_)) && route_now == Route::Settings);
             let frame = self.phone_frame(main.into_any_element(), bare, toast.map(IntoElement::into_any_element), cx);
@@ -817,7 +874,8 @@ impl Render for Shell {
                 .child(frame)
                 .children(menu)
                 .children(dialog)
-                .children(self.heroes.overlay());
+                .children(self.heroes.overlay())
+                .child(super::touch::menus());
         }
         self.shortcuts(root, cx)
             .size_full()
@@ -835,12 +893,13 @@ impl Render for Shell {
                         .flex()
                         .pl(px(left))
                         .pr(px(right))
-                        .when(!outside, |d| d.child(div().h_full().flex_none().pt(px(EDGE + above)).pb(px(EDGE + below)).pl(px(EDGE)).pr(px(GAP)).occlude().child(rail)))
+                        .when(!outside, |d| d.child(div().h_full().flex_none().pt(px(EDGE + above)).pb(px(EDGE + below)).pl(px(EDGE)).pr(px(GAP)).occlude().children(super::touch::steady()).child(rail)))
                         .child(
                             div()
                                 .h_full()
                                 .flex_none()
-                                .py(px(EDGE))
+                                .pt(px(EDGE))
+                                .pb(px(EDGE + space.keys))
                                 .occlude()
                                 .flex()
                                 .flex_col()
@@ -853,6 +912,7 @@ impl Render for Shell {
             .children(menu)
             .children(dialog)
             .children(self.heroes.overlay())
+            .child(super::touch::menus())
     }
 }
 

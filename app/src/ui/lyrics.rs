@@ -323,6 +323,7 @@ impl Shell {
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&self.lyrics.scroll)
+                .children(super::touch::rides("lyrics"))
                 .on_scroll(cx.listener(|this, _, _, _| this.lyrics.left_alone = Some(Instant::now() + LEFT_ALONE)))
                 .flex()
                 .flex_col()

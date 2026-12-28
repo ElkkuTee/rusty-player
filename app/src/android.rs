@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::fs::File;
 use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context as _, Result};
 use gpui_mobile::android::jni;
@@ -138,10 +138,52 @@ pub fn set_screen(lit: bool, full: bool) {
     let _ = tell_java!(PHONE, "screen", "(Landroid/app/Activity;ZZ)V", |env| [JValue::Object(&jni::activity(env)?), JValue::Bool(lit), JValue::Bool(full)]);
 }
 
-/// With this on, the music goes on when another app makes sound.
-pub fn mix_sound(on: bool) {
+/// How much of the window something covers, in the pixels of the screen.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Covered {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    /// From the bottom of the window to the top of the keyboard, also while it slides.
+    pub keyboard: i32,
+}
+
+static COVERED: Mutex<Option<Covered>> = Mutex::new(None);
+static UNCOVERED: OnceLock<async_channel::Sender<()>> = OnceLock::new();
+
+/// gpui's own numbers don't know the keyboard and come late.
+pub fn covered() -> Option<Covered> {
+    *COVERED.lock().unwrap()
+}
+
+/// Hears each time `covered` changes.
+pub fn cover_changes() -> async_channel::Receiver<()> {
+    let (tell, hear) = async_channel::bounded(1);
+    let _ = UNCOVERED.set(tell);
+    hear
+}
+
+pub fn watch_covered() {
     use ::jni::objects::JValue;
-    let _ = tell_java!(PLAYBACK, "mix", "(Z)V", |env| [JValue::Bool(on)]);
+    let _ = tell_java!(PHONE, "watch", "(Landroid/app/Activity;)V", |env| [JValue::Object(&jni::activity(env)?)]);
+}
+
+/// Called by Phone.java.
+#[unsafe(no_mangle)]
+extern "C" fn Java_io_github_elkkutee_rustyplayer_Phone_nativeCovered(_: *mut std::ffi::c_void, _: *mut std::ffi::c_void, left: i32, top: i32, right: i32, bottom: i32, keyboard: i32) {
+    let now = Some(Covered { left, top, right, bottom, keyboard });
+    if std::mem::replace(&mut *COVERED.lock().unwrap(), now) != now
+        && let Some(tell) = UNCOVERED.get()
+    {
+        let _ = tell.try_send(());
+    }
+}
+
+/// The short tick of a long press.
+pub fn buzz() {
+    use ::jni::objects::JValue;
+    let _ = tell_java!(PHONE, "buzz", "(Landroid/app/Activity;)V", |env| [JValue::Object(&jni::activity(env)?)]);
 }
 
 pub fn may_read_music() -> bool {

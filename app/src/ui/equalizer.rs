@@ -198,7 +198,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(16.))
-            .child(label("Equalizer", 20., FontWeight::BOLD, theme::text()).flex_1())
+            .child(label("Equalizer", 17., FontWeight::BOLD, theme::text()).flex_1())
             .children(keep)
             .child(on);
 
@@ -240,7 +240,7 @@ impl Shell {
             for at in knobs {
                 let dot = |d: f32| Bounds::new(point(at.x - px(d / 2.), at.y - px(d / 2.)), size(px(d), px(d)));
                 window.paint_quad(fill(dot(KNOB), ink).corner_radii(px(KNOB / 2.)));
-                window.paint_quad(fill(dot(KNOB - 8.), theme::raised()).corner_radii(px(KNOB / 2.)));
+                window.paint_quad(fill(dot(KNOB - 8.), theme::raised()).corner_radii(px(KNOB / 2. - 4.)));
             }
         })
         .absolute()
@@ -273,8 +273,9 @@ impl Shell {
                 }),
             );
         super::settings::glass_card()
-            .p(px(24.))
-            .pt(px(16.))
+            .px(px(super::settings::card_x()))
+            .pt(px(10.))
+            .pb(px(20.))
             .gap(px(14.))
             .child(follow_mouse(cx, |this: &mut Self, at, released, cx| match this.equalizer.band {
                 Some(band) if !released => this.tune_band(band, at, cx),

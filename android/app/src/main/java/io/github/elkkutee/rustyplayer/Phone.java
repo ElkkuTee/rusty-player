@@ -5,13 +5,18 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Insets;
 import android.os.Build;
 import android.provider.MediaStore;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+
+import java.util.List;
 
 /** The settings that change how the app behaves on the phone, and the music that is already on it. */
 @SuppressWarnings("deprecation") // the older ways are for Android 10 and below
@@ -39,6 +44,74 @@ public final class Phone {
                 decor.setSystemUiVisibility(full ? now | FULL : now & ~(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY));
             }
         });
+    }
+
+    /** Whether the keyboard is on its way in or out, and tells each step itself. */
+    private static boolean moving;
+
+    private static native void nativeCovered(int left, int top, int right, int bottom, int keyboard);
+
+    /** Called from Rust, which hears from then on how much of the window the system and the keyboard cover. */
+    public static void watch(Activity activity) {
+        activity.runOnUiThread(() -> {
+            View decor = activity.getWindow().getDecorView();
+            moving = false;
+            decor.setOnApplyWindowInsetsListener((view, insets) -> {
+                if (!moving) tell(insets);
+                return view.onApplyWindowInsets(insets);
+            });
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) decor.setWindowInsetsAnimationCallback(new Keyboard(decor));
+            tell(decor.getRootWindowInsets());
+        });
+    }
+
+    private static void tell(WindowInsets insets) {
+        if (insets == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            nativeCovered(bars.left, bars.top, bars.right, bars.bottom, insets.getInsets(WindowInsets.Type.ime()).bottom);
+            return;
+        }
+        // Here the keyboard only shows as a bottom that is higher than it can be without one.
+        int bottom = insets.getSystemWindowInsetBottom(), bar = Math.min(bottom, insets.getStableInsetBottom());
+        nativeCovered(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), bar, bottom > bar ? bottom : 0);
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.R)
+    private static final class Keyboard extends WindowInsetsAnimation.Callback {
+        private final View decor;
+
+        Keyboard(View decor) {
+            super(DISPATCH_MODE_CONTINUE_ON_SUBTREE);
+            this.decor = decor;
+        }
+
+        private static boolean isKeyboard(WindowInsetsAnimation animation) {
+            return (animation.getTypeMask() & WindowInsets.Type.ime()) != 0;
+        }
+
+        @Override
+        public void onPrepare(WindowInsetsAnimation animation) {
+            if (isKeyboard(animation)) moving = true;
+        }
+
+        @Override
+        public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> running) {
+            if (moving) tell(insets);
+            return insets;
+        }
+
+        @Override
+        public void onEnd(WindowInsetsAnimation animation) {
+            if (!isKeyboard(animation)) return;
+            moving = false;
+            tell(decor.getRootWindowInsets());
+        }
+    }
+
+    /** Called from Rust: the short tick of a long press. Phones that have it turned off stay quiet. */
+    public static void buzz(Activity activity) {
+        activity.runOnUiThread(() -> activity.getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS));
     }
 
     private static String permission() {

@@ -28,7 +28,6 @@ pub enum Space {
 pub struct Told {
     lit: bool,
     full: bool,
-    mix: bool,
     calm: bool,
 }
 
@@ -112,12 +111,12 @@ impl Shell {
         }
     }
 
-    /// Tells the phone what the settings about the screen and the sound ask for right now.
+    /// Tells the phone what the settings about the screen ask for right now.
     pub(super) fn tell_phone(&mut self, phone: bool, cx: &mut Context<Self>) {
         let m = self.model.read(cx);
         let p = &m.prefs;
         let reading = *m.history.current() == Route::Lyrics || self.lyrics.full;
-        let wanted = Told { lit: p.keep_lit && m.window_active && (reading || phone && m.side_open), full: p.full_screen, mix: p.mix_sound, calm: p.save_battery };
+        let wanted = Told { lit: p.keep_lit && m.window_active && (reading || phone && m.side_open), full: p.full_screen, calm: p.save_battery };
         let before = self.phone_told.replace(wanted);
         if before == Some(wanted) {
             return;
@@ -127,8 +126,10 @@ impl Shell {
         }
         #[cfg(target_os = "android")]
         {
+            if before.is_none() {
+                crate::android::watch_covered();
+            }
             crate::android::set_screen(wanted.lit, wanted.full);
-            crate::android::mix_sound(wanted.mix);
         }
     }
 

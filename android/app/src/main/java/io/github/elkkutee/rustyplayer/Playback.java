@@ -60,7 +60,6 @@ public final class Playback extends Service {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Song song;
     private static volatile Playback running;
-    private static boolean mix;
     private static final Runnable LEAVE = () -> {
         if (running != null) running.stopSelf();
     };
@@ -69,7 +68,6 @@ public final class Playback extends Service {
     private AudioManager audio;
     private AudioFocusRequest focus;
     private boolean focused, resume;
-    private AudioManager.OnModeChangedListener calls;
     private String coverPath;
     private Bitmap cover;
 
@@ -90,19 +88,6 @@ public final class Playback extends Service {
                     Log.w(TAG, "playback could not start in the background", e);
                 }
             }
-        });
-    }
-
-    /** Called from Rust: with this on, the music goes on when another app makes sound. */
-    public static void mix(boolean on) {
-        MAIN.post(() -> {
-            mix = on;
-            if (running == null) return;
-            if (on && running.focused) {
-                running.audio.abandonAudioFocusRequest(running.focus);
-                running.focused = running.resume = false;
-            }
-            running.update();
         });
     }
 
@@ -166,17 +151,6 @@ public final class Playback extends Service {
         }, MAIN);
         session.setActive(true);
         registerReceiver(unplugged, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Without the sound focus nothing else says that the phone rings.
-            calls = mode -> {
-                if (!mix) return;
-                boolean quiet = mode == AudioManager.MODE_NORMAL;
-                if (quiet && resume) nativeAction(PLAY, 0);
-                if (!quiet && song != null && song.playing) nativeAction(PAUSE, 0);
-                resume = !quiet && (resume || song != null && song.playing);
-            };
-            audio.addOnModeChangedListener(getMainExecutor(), calls);
-        }
     }
 
     @Override
@@ -197,7 +171,7 @@ public final class Playback extends Service {
             audio.abandonAudioFocusRequest(focus);
             focused = resume = false;
         }
-        if (now.playing && !now.web && !focused && !mix) {
+        if (now.playing && !now.web && !focused) {
             resume = false;
             focused = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
             if (!focused) nativeAction(PAUSE, 0);
@@ -260,7 +234,6 @@ public final class Playback extends Service {
         MAIN.removeCallbacks(LEAVE);
         unregisterReceiver(unplugged);
         audio.abandonAudioFocusRequest(focus);
-        if (calls != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) audio.removeOnModeChangedListener(calls);
         session.release();
     }
 

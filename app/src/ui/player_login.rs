@@ -3,7 +3,7 @@ use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, 
 use super::shell::Shell;
 use super::zoom::px;
 use super::{Model, label, theme};
-use crate::backend::Request;
+use crate::backend::{OnPhone, Request};
 use crate::player::Health;
 
 const STALE: std::time::Duration = std::time::Duration::from_secs(60);
@@ -72,6 +72,21 @@ impl Model {
         self.playback.pairing_why.as_ref().map_or_else(|| HOW.into(), |why| format!("{HOW} The player says: {why}"))
     }
 
+    /// What the row in the settings says, whether that is good news, and whether trying again can help.
+    fn player_state(&self) -> (String, bool, bool) {
+        if !crate::mobile() {
+            let on = self.playback.logged_in == Some(true);
+            let retry = self.playback.logged_in == Some(false) && self.playback.pairing_ended && !self.playback.other_account;
+            return (self.login_state(), on, retry);
+        }
+        match self.on_phone {
+            OnPhone::Ready => ("Connected".into(), true, false),
+            OnPhone::Failed(why) => (why.into(), false, true),
+            OnPhone::Off if !self.signed_in() => ("Connects when you sign in".into(), false, false),
+            OnPhone::Off | OnPhone::Starting => ("Connecting".into(), false, false),
+        }
+    }
+
     fn login_state(&self) -> String {
         match self.playback.logged_in {
             Some(true) => "Signed in".into(),
@@ -84,9 +99,7 @@ impl Model {
 
 impl Shell {
     pub(super) fn player_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let model = self.model.read(cx);
-        let retry = model.playback.logged_in == Some(false) && model.playback.pairing_ended && !model.playback.other_account;
-        let (state, signed_in) = (model.login_state(), model.playback.logged_in == Some(true));
+        let (state, signed_in, retry) = self.model.read(cx).player_state();
         super::settings::row("Player")
             .child(
                 div()
@@ -138,6 +151,23 @@ mod tests {
             assert_eq!(started, 1);
             m.handle(login(true), cx);
             assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|r| matches!(r, Request::PlayIn(_))), "it starts once");
+        });
+    }
+
+    #[gpui::test]
+    fn a_phone_says_how_its_own_player_does(cx: &mut gpui::TestAppContext) {
+        crate::PRETEND.set(Some((411., 891.)));
+        let (tx, _rx) = async_channel::unbounded();
+        let model = cx.new(|_| Model::new(tx));
+        model.update(cx, |m, cx| {
+            assert_eq!(m.player_state(), ("Connects when you sign in".into(), false, false));
+            m.handle(Msg::Auth { signed_in: true, error: None }, cx);
+            m.handle(Msg::OnPhone(OnPhone::Starting), cx);
+            assert_eq!(m.player_state(), ("Connecting".into(), false, false));
+            m.handle(Msg::OnPhone(OnPhone::Ready), cx);
+            assert_eq!(m.player_state(), ("Connected".into(), true, false));
+            m.handle(Msg::OnPhone(OnPhone::Failed("No internet")), cx);
+            assert_eq!(m.player_state(), ("No internet".into(), false, true), "and offers another try");
         });
     }
 

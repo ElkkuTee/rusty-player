@@ -8,6 +8,7 @@ use super::menu::Target;
 use super::shell::Shell;
 use super::zoom::px;
 use super::{Model, icon, label, theme};
+use super::touch::Hot as _;
 use crate::backend::Request;
 use crate::nav::Route;
 use crate::picks::{doubles, removal};
@@ -21,7 +22,7 @@ type Rows = Rc<Vec<Vec<usize>>>;
 
 #[derive(Default)]
 pub(super) struct Picks {
-    rows: BTreeMap<usize, String>,
+    pub(super) rows: BTreeMap<usize, String>,
     anchor: Option<usize>,
     pub(super) doubles: bool,
     found: Option<((String, usize, String, String), Rows)>,
@@ -260,7 +261,7 @@ impl Shell {
                 .gap(px(8.))
                 .rounded(px(18.))
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::key()))
+                .hot(theme::key())
                 .child(icon(picture, 17., theme::text()))
                 .map(|d| if named { d.child(label(name, 14., FontWeight::SEMIBOLD, theme::text())) } else { d.tooltip(super::tip(name)) })
         };
@@ -268,6 +269,7 @@ impl Shell {
             .id("picks")
             .debug_selector(|| "picks".into())
             .occlude()
+            .children(super::touch::steady())
             .h(px(50.))
             .pl(px(20.))
             .pr(px(8.))

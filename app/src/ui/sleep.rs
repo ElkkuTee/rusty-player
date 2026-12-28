@@ -5,6 +5,7 @@ use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, 
 use super::player_bar::PlayerBar;
 use super::zoom::px;
 use super::{Model, icon, label, now_ms, theme};
+use super::touch::Hot as _;
 
 const MINUTES: [u64; 5] = [15, 30, 45, 60, 90];
 const FADE: Duration = Duration::from_secs(20);
@@ -192,7 +193,7 @@ impl PlayerBar {
             .items_center()
             .rounded(px(10.))
             .cursor_pointer()
-            .hover(|s| s.bg(theme::key()))
+            .hot(theme::key())
             .child(label(name, 14., FontWeight::MEDIUM, theme::text()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.sleep_open = false;
@@ -220,7 +221,7 @@ impl PlayerBar {
                 .rounded_full()
                 .cursor_pointer()
                 .bg(theme::key())
-                .hover(|s| s.bg(theme::track()))
+                .hot(theme::track())
                 .child(icon(sign, 14., theme::text()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.model.update(cx, |m, cx| {
@@ -239,13 +240,16 @@ impl PlayerBar {
     pub(super) fn sleep_button(&mut self, roomy: bool, cx: &mut Context<Self>) -> gpui::Div {
         let left = self.model.read(cx).sleep_left(cx.background_executor().now());
         let on = left.is_some();
-        let ink = if on || self.sleep_open { theme::accent() } else { theme::text_2() };
+        let phone = super::room::phone();
+        let ink = if on || self.sleep_open { theme::accent() } else if phone { theme::soft() } else { theme::text_2() };
         let tip = left.as_ref().map_or("Sleep timer".to_owned(), |l| if l == "This song" { "Stops after this song".to_owned() } else { format!("Stops in {l}") });
+        let wide = if phone { 48. } else { 32. };
         let button = div()
             .id("sleep")
+            .debug_selector(|| "sleep".into())
             .relative()
-            .h(px(32.))
-            .min_w(px(32.))
+            .h(px(wide))
+            .min_w(px(wide))
             .flex()
             .items_center()
             .justify_center()
@@ -253,8 +257,8 @@ impl PlayerBar {
             .rounded_full()
             .cursor_pointer()
             .when(on && roomy, |d| d.px(px(10.)))
-            .hover(|s| s.bg(theme::haze()))
-            .child(icon("moon", 18., ink))
+            .hot(theme::haze())
+            .child(icon("moon", if phone { 20. } else { 18. }, ink))
             .children(left.filter(|_| roomy).map(|l| label(l, 12., FontWeight::SEMIBOLD, theme::accent()).flex_none()))
             .when(!self.sleep_open, |d| d.tooltip(super::tip(tip)))
             .on_click(cx.listener(|this, e, _, cx| {
@@ -284,7 +288,7 @@ impl PlayerBar {
                     this.model.update(cx, |m, _| m.dismiss_at(e.position));
                     cx.notify();
                 }));
-            deferred(div().absolute().bottom(px(52.)).right(px(if super::room::phone() { 0. } else { -70. })).child(super::menu::reveal(card, "sleep-in", 8.))).with_priority(1)
+            deferred(div().absolute().bottom(px(if phone { 58. } else { 52. })).right(px(if phone { 0. } else { -70. })).child(super::menu::reveal(card, "sleep-in", 8.))).with_priority(1)
         });
         div().relative().flex_none().child(button).children(card)
     }

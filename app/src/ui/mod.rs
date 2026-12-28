@@ -149,6 +149,7 @@ pub struct Model {
     deaf_since: Option<Instant>,
     stuck: stuck::Stuck,
     waiting: Option<player_login::Waiting>,
+    on_phone: crate::backend::OnPhone,
     pub settings_tab: settings::Tab,
     pub add_open: bool,
     dismissed: Option<(gpui::Point<gpui::Pixels>, std::time::Instant)>,
@@ -187,6 +188,8 @@ pub struct Model {
     ended: Option<String>,
     starting: Option<starting::Starting>,
     skipping: Option<starting::Skipping>,
+    /// What the person started last, with the songs around it.
+    list: Option<crate::start::Order>,
     orders: u64,
     members: HashMap<String, (String, HashSet<String>)>,
     notice_seq: u64,
@@ -235,6 +238,7 @@ impl Model {
             deaf_since: None,
             stuck: Default::default(),
             waiting: None,
+            on_phone: Default::default(),
             settings_tab: Default::default(),
             add_open: false,
             dismissed: None,
@@ -272,6 +276,7 @@ impl Model {
             ended: None,
             starting: None,
             skipping: None,
+            list: None,
             orders: 0,
             members: HashMap::new(),
             notice_seq: 0,
@@ -364,7 +369,9 @@ impl Model {
             return;
         }
         self.forget_start();
-        self.skip(index + 1);
+        if !self.starts_far(index) {
+            self.skip(index + 1);
+        }
         self.playback.upcoming.drain(..=index);
     }
 
@@ -436,7 +443,7 @@ impl Model {
             p.position = Position { timestamp_ms: now_ms(), ..r.position };
             p.shuffle = r.options.shuffle;
             p.repeat = r.options.repeat;
-            p.upcoming.clear();
+            p.upcoming = r.upcoming.clone();
             if let Some(v) = r.volume
                 && !self.volume_asked.is_some_and(|t| t.elapsed() < VOLUME_ECHOES)
             {
@@ -913,6 +920,7 @@ impl Model {
                     }
                 }
             }
+            Msg::OnPhone(now) => self.on_phone = now,
             Msg::File(event) => self.file_event(event, cx),
             Msg::Files(list) => self.files_arrived(list),
             Msg::FilesAdded { new, unreadable } => self.files_added(new, unreadable, cx),
@@ -1056,7 +1064,7 @@ impl Model {
             msg @ (Msg::Met(_) | Msg::InstallProgress(_) | Msg::PlayerInstalled(_) | Msg::KeySaved(_) | Msg::Forgotten(_)) => {
                 match &msg {
                     Msg::KeySaved(Ok(())) => self.show_notice("Player key saved. The player starts again with it".into(), cx),
-                    Msg::Forgotten(Ok(())) => self.show_notice("Everything is deleted from this PC".into(), cx),
+                    Msg::Forgotten(Ok(())) => self.show_notice(format!("Everything is deleted from this {}", if crate::mobile() { "phone" } else { "PC" }), cx),
                     Msg::Forgotten(Err(e)) => self.show_notice(format!("The player's data is still here. {e}"), cx),
                     _ => {}
                 }
@@ -1105,7 +1113,8 @@ pub fn art(image: Option<Arc<Image>>, size: Pixels, radius: Pixels) -> AnyElemen
     use gpui::StyledImage;
     let frame = div().size(size).flex_none().rounded(radius).bg(theme::raised());
     match image {
-        Some(i) => frame.child(img(i).size_full().rounded(radius).object_fit(gpui::ObjectFit::Cover)).into_any_element(),
+        // Without its own shape gpui gives it that of the picture, and a tall photo sticks out.
+        Some(i) => frame.child(img(i).size_full().aspect_square().rounded(radius).object_fit(gpui::ObjectFit::Cover)).into_any_element(),
         None => frame.flex().items_center().justify_center().child(icon("music", zoom::unpx(size) * 0.4, theme::soft().opacity(0.5))).into_any_element(),
     }
 }

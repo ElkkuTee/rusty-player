@@ -10,6 +10,7 @@ use gpui::{
 
 use super::{Model, art, icon, label, theme};
 use super::zoom::px;
+use super::touch::Hot as _;
 use crate::nav::Route;
 use crate::player::Repeat;
 use crate::state::fmt_time;
@@ -120,16 +121,20 @@ impl PlayerBar {
     }
 
     pub(super) fn button(id: &'static str, name: &str, size: f32, color: Rgba) -> gpui::Stateful<gpui::Div> {
+        Self::button_of(32., id, name, size, color)
+    }
+
+    pub(super) fn button_of(wide: f32, id: &'static str, name: &str, size: f32, color: Rgba) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
             .relative()
-            .size(px(32.))
+            .size(px(wide))
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .child(super::motion::halo(id, theme::haze(), 16.))
+            .child(super::motion::halo(id, theme::haze(), wide / 2.))
             .child(icon(name, size, color))
     }
 
@@ -185,7 +190,8 @@ impl PlayerBar {
                                     .size(px(12.))
                                     .rounded_full()
                                     .bg(theme::text())
-                                    .opacity(0.)
+                                    // A finger can't look for it first.
+                                    .opacity(if crate::mobile() { 1. } else { 0. })
                                     .group_hover(id, |s| s.opacity(1.)),
                             ),
                     ),
@@ -235,7 +241,11 @@ impl PlayerBar {
     }
 
     pub(super) fn next(cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        Self::button("next", "next", 20., theme::text_2()).on_click(cx.listener(|this, _, _, cx| this.act(cx, Model::skip_next)))
+        Self::next_of(32., cx)
+    }
+
+    pub(super) fn next_of(wide: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        Self::button_of(wide, "next", "next", 20., theme::text_2()).on_click(cx.listener(|this, _, _, cx| this.act(cx, Model::skip_next)))
     }
 
     pub(super) fn play(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -389,7 +399,7 @@ impl Render for PlayerBar {
                                 .items_center()
                                 .rounded_full()
                                 .bg(theme::raised())
-                                .hover(|s| s.bg(theme::selected()))
+                                .hot(theme::selected())
                                 .cursor_pointer()
                                 .child(label("Undo", 12., FontWeight::SEMIBOLD, theme::text()))
                                 .on_click(cx.listener(move |this, _, _, cx| {

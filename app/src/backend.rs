@@ -70,8 +70,21 @@ pub enum Request {
     GetUpdate(crate::update::Found),
 }
 
+/// How the player on Android is doing.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub enum OnPhone {
+    #[default]
+    Off,
+    Starting,
+    Ready,
+    Failed(&'static str),
+}
+
 pub enum Msg {
     Player(Update),
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    OnPhone(OnPhone),
     File(crate::player::Event),
     Files(Vec<crate::files::Song>),
     FilesAdded { new: usize, unreadable: usize },
@@ -364,6 +377,12 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
             Request::Jam(action) => {
                 let _ = jam_tx.send(action).await;
             }
+            #[cfg(target_os = "android")]
+            Request::PairPlayer => {
+                crate::web_player::stop();
+                crate::web_player::start();
+            }
+            #[cfg(not(target_os = "android"))]
             Request::PairPlayer => {
                 let _ = ctl_tx.send(Control::SignIn).await;
             }
@@ -891,6 +910,7 @@ mod tests {
             position: Position { position_ms: at_ms, timestamp_ms: 0., speed: 1. },
             volume: None,
             options: Default::default(),
+            upcoming: Vec::new(),
         }
     }
 

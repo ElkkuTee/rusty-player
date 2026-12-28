@@ -1,12 +1,13 @@
 use std::time::Duration;
 
-use gpui::{AnyElement, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement, SharedString, Stateful, Styled, div, img, prelude::*};
+use gpui::{AnyElement, ClipboardItem, Context, Entity, Focusable, FontWeight, IntoElement, ParentElement, SharedString, Stateful, Styled, div, img, prelude::*};
 
 use super::menu::slide;
 use super::shell::Shell;
 use super::text_input::{InputEvent, TextInput};
 use super::zoom::px;
 use super::{Model, icon, label, theme};
+use super::touch::Hot as _;
 use crate::backend::{Msg, Request};
 use crate::jam::auth::Plan;
 use crate::nav::Route;
@@ -322,7 +323,7 @@ impl Model {
 }
 
 pub struct Inputs {
-    client_id: Entity<TextInput>,
+    pub(super) client_id: Entity<TextInput>,
     key: Entity<TextInput>,
 }
 
@@ -348,7 +349,7 @@ impl Inputs {
 
 pub(super) fn button(id: impl Into<gpui::ElementId>, text: impl Into<SharedString>, primary: bool) -> Stateful<gpui::Div> {
     let (bg, over, fg) = if primary {
-        (theme::accent(), theme::accent(), theme::on_accent())
+        (theme::accent(), theme::accent_hi(), theme::on_accent())
     } else {
         (theme::raised(), theme::selected(), theme::text())
     };
@@ -372,7 +373,7 @@ fn button_in(id: impl Into<gpui::ElementId>, text: impl Into<SharedString>, bg: 
         .self_start()
         .rounded(px(20.))
         .bg(bg)
-        .hover(move |s| s.bg(over))
+        .hot(over)
         .active(|s| s.opacity(0.85))
         .cursor_pointer()
         .child(label(text, 14., FontWeight::BOLD, fg))
@@ -382,8 +383,10 @@ fn boxed() -> gpui::Div {
     div().flex_1().min_w(px(FIELD_W)).min_h(px(40.)).px(px(12.)).py(px(8.)).flex().items_center().rounded(px(12.)).bg(theme::raised())
 }
 
-fn field(input: &Entity<TextInput>, min_w: f32, action: Stateful<gpui::Div>) -> gpui::Div {
-    div().flex().flex_wrap().items_center().gap(px(8.)).child(boxed().min_w(px(min_w)).child(input.clone())).child(action)
+fn field(input: &Entity<TextInput>, min_w: f32, action: Stateful<gpui::Div>, cx: &gpui::App) -> gpui::Div {
+    let focus = input.read(cx).focus_handle(cx);
+    let around = boxed().min_w(px(min_w)).when(super::room::phone(), |d| d.min_w_full()).cursor_text().on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| window.focus(&focus, cx));
+    div().flex().flex_wrap().items_center().gap(px(8.)).child(around.child(input.clone())).child(action)
 }
 
 fn hint(text: impl Into<SharedString>) -> gpui::Div {
@@ -498,14 +501,14 @@ impl Shell {
                 this.inputs.client_id.update(cx, |i, cx| i.set_text(copied.trim(), cx));
             }))
         });
-        div().flex().flex_col().gap(px(8.)).child(field(&self.inputs.client_id, ID_FIELD_W, go).children(paste)).when(wrong, |d| d.child(error(BAD_ID)))
+        div().flex().flex_col().gap(px(8.)).child(field(&self.inputs.client_id, ID_FIELD_W, go, cx).children(paste)).when(wrong, |d| d.child(error(BAD_ID)))
     }
 
     fn key_field(&self, cx: &mut Context<Self>) -> gpui::Div {
         let state = &self.model.read(cx).setup;
         let (saving, failed) = (state.saving_key, state.key_error.clone());
         let save = button("setup-key", if saving { "Saving…" } else { "Save" }, true).on_click(cx.listener(|this, _, _, cx| this.submit_key(cx)));
-        div().flex().flex_col().gap(px(8.)).child(field(&self.inputs.key, FIELD_W, save)).children(failed.map(error))
+        div().flex().flex_col().gap(px(8.)).child(field(&self.inputs.key, FIELD_W, save, cx)).children(failed.map(error))
     }
 
     fn player_download(&self, cx: &mut Context<Self>) -> gpui::Div {

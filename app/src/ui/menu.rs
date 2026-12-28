@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use super::shell::Shell;
+use super::touch::Hot as _;
 use super::{icon, label, theme};
 use super::zoom::px;
 use crate::backend::Request;
@@ -14,12 +15,21 @@ use crate::files::is_file;
 use crate::nav::Route;
 use crate::web_api::library::{Card, Track};
 
-const ITEM_H: f32 = 36.;
 const LIST_MAX_H: f32 = 240.;
 const PAD: f32 = 6.;
+/// Between a menu and the edges of the window.
+const EDGE: f32 = 8.;
 pub(super) const PROFILE_W: f32 = 200.;
-pub(super) const PROFILE_H: f32 = 4. * ITEM_H + 2. * PAD;
 const GLIDE: SpringConfig = SpringConfig::new(630.0, 43.0, 1.0);
+
+/// A finger needs more room than a mouse.
+fn item_h() -> f32 {
+    if crate::mobile() { 44. } else { 36. }
+}
+
+pub(super) fn profile_h() -> f32 {
+    4. * item_h() + 2. * PAD
+}
 
 pub(super) enum Target {
     Track(Track),
@@ -57,13 +67,13 @@ fn key_name(key: &str) -> String {
 }
 
 fn list_height(count: usize) -> f32 {
-    (count.max(1) as f32 * ITEM_H).min(LIST_MAX_H)
+    (count.max(1) as f32 * item_h()).min(LIST_MAX_H)
 }
 
 fn row(id: impl Into<gpui::ElementId>, text: &str) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .h(px(ITEM_H))
+        .h(px(item_h()))
         .flex_none()
         .px(px(12.))
         .flex()
@@ -72,6 +82,7 @@ fn row(id: impl Into<gpui::ElementId>, text: &str) -> gpui::Stateful<gpui::Div> 
         .cursor_pointer()
         .text_size(super::zoom::letters(14.))
         .text_color(theme::text())
+        .touched(theme::selected())
         .child(text.to_owned())
 }
 
@@ -101,6 +112,7 @@ impl Shell {
         self.model.update(cx, |m, _| uri.into_iter().for_each(|uri| m.check_saved(uri)));
         self.menu_seq += 1;
         self.menu = Some(Menu { at, target, adding: false, hover: None, seq: self.menu_seq });
+        super::touch::opened();
         cx.notify();
     }
 
@@ -124,15 +136,15 @@ impl Shell {
         }
         let ix = rows.ys.len();
         rows.ys.push(rows.y);
-        rows.y += ITEM_H;
+        rows.y += item_h();
         let hint = !crate::mobile() && !key.is_empty() && !self.model.read(cx).prefs.hide_shortcuts;
         row(id, text)
             .gap(px(10.))
             .when(hint, |r| r.child(super::keycap(key_name(key)).ml_auto()))
             .on_click(cx.listener(move |this, _, window, cx| act(this, window, cx)))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                 if let Some(m) = this.menu.as_mut() {
-                    if *hovered {
+                    if *hovered && !window.last_input_was_touch() {
                         m.hover = Some(ix);
                     } else if m.hover == Some(ix) {
                         m.hover = None;
@@ -181,11 +193,11 @@ impl Shell {
     fn playlist_picker(&self, rows: &mut Rows, uris: Vec<String>, seq: u64, cx: &mut Context<Self>) {
         let mine = self.model.read(cx).my_playlists();
         let count = mine.len();
-        let mut list = div().id("m-lists").max_h(px(LIST_MAX_H)).overflow_y_scroll().flex().flex_col().pl(px(8.));
+        let mut list = div().id("m-lists").max_h(px(LIST_MAX_H)).overflow_y_scroll().children(super::touch::rides("m-lists")).flex().flex_col().pl(px(8.));
         if mine.is_empty() {
             list = list.child(
                 div()
-                    .h(px(ITEM_H))
+                    .h(px(item_h()))
                     .px(px(12.))
                     .flex()
                     .items_center()
@@ -413,7 +425,7 @@ impl Shell {
         true
     }
 
-    pub(super) fn menu_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn menu_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
         let (seq, hover) = (menu.seq, menu.hover);
         let rows = self.menu_rows(menu, cx);
@@ -422,24 +434,30 @@ impl Shell {
                 .absolute()
                 .left(px(PAD))
                 .right(px(PAD))
-                .h(px(ITEM_H))
+                .h(px(item_h()))
                 .rounded(px(8.))
                 .bg(theme::selected())
                 .with_spring(("m-glide", seq), SpringAnimation::new(GLIDE).to(px(PAD + y)), |el, top| el.top(top))
         });
+        let (above, right, below, left) = super::room::now().covered;
+        let edges = gpui::Edges { top: px(above + EDGE), right: px(right + EDGE), bottom: px(below + EDGE), left: px(left + EDGE) };
         let card = popup(260.)
+            .id("menu")
+            .max_h(window.viewport_size().height - edges.top - edges.bottom)
+            .overflow_y_scroll()
+            .children(super::touch::rides("menu"))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
             .children(glider)
             .children(rows.items);
         let card = reveal(card, ("m-open", seq), -6.);
-        Some(deferred(anchored().position(menu.at).snap_to_window().child(card)).with_priority(1).into_any_element())
+        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(edges).child(card)).with_priority(1).into_any_element())
     }
 
     pub(super) fn profile_menu(&self, list_w: f32, cx: &mut Context<Self>) -> Option<gpui::Div> {
         self.model.read(cx).me.as_ref()?;
         let rows = div()
             .w(px(list_w))
-            .h(px(PROFILE_H - 4.))
+            .h(px(profile_h() - 4.))
             .px(px(PAD))
             .pt(px(PAD - 4.))
             .pb(px(PAD))
@@ -528,8 +546,8 @@ mod tests {
 
     #[test]
     fn picker_height_caps_and_has_room_for_the_empty_line() {
-        assert_eq!(list_height(0), ITEM_H);
-        assert_eq!(list_height(3), 3. * ITEM_H);
+        assert_eq!(list_height(0), item_h());
+        assert_eq!(list_height(3), 3. * item_h());
         assert_eq!(list_height(50), LIST_MAX_H);
     }
 }

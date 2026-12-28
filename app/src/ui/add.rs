@@ -3,6 +3,7 @@ use gpui::{Context, Focusable, FontWeight, IntoElement, ParentElement, Styled, W
 use super::shell::Shell;
 use super::{art, icon, label, theme};
 use super::zoom::px;
+use super::touch::Hot as _;
 
 const BODY_H: f32 = 340.;
 const PAD: f32 = 16.;
@@ -27,7 +28,7 @@ fn pick_row(id: impl Into<gpui::ElementId>, cover: gpui::AnyElement, name: Strin
         .gap(px(12.))
         .rounded(px(10.))
         .cursor_pointer()
-        .hover(|s| s.bg(theme::raised()))
+        .hot(theme::raised())
         .child(cover)
         .child(div().flex_1().min_w_0().child(label(name, 14., FontWeight::SEMIBOLD, theme::text())))
         .child(mark(on))
@@ -94,7 +95,7 @@ impl Shell {
             .gap(px(12.))
             .rounded(px(10.))
             .cursor_pointer()
-            .hover(|s| s.bg(theme::raised()))
+            .hot(theme::raised())
             .child(div().size(px(40.)).flex().items_center().justify_center().child(icon("plus", 18., theme::text())))
             .child(label("New playlist", 14., FontWeight::SEMIBOLD, theme::text()))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -131,6 +132,7 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .children(super::touch::rides("add-list"))
             .flex()
             .flex_col()
             .child(liked)

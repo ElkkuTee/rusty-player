@@ -73,6 +73,7 @@ const FOLDED_H: f32 = 56.;
 const HOME_H: f32 = 176.;
 const HOME_LOW: f32 = 76.;
 const FIND_W: f32 = 190.;
+const TOP_BUTTON: f32 = 44.;
 pub(super) const NARROW: f32 = 640.;
 const ALBUM_W: f32 = 0.26;
 
@@ -622,10 +623,15 @@ impl Shell {
                 cx.notify();
             }))
         });
+        let phone = super::room::phone();
+        let finding = focused || !filter_text.is_empty();
+        // The folded bar of a phone has no room for the name, the field and all the buttons at once.
+        let tight = phone && folded && finding;
         let find = div()
             .id("find")
             .debug_selector(|| "find".into())
-            .w(px(if !narrow { FIND_W } else if focused || !filter_text.is_empty() { 130. } else { 44. }))
+            .w(px(if !narrow { FIND_W } else if finding { 130. } else { 44. }))
+            .when(tight, |d| d.flex_1())
             .h(px(44.))
             .px(px(if narrow { 12. } else { 16. }))
             .min_w(px(44.))
@@ -642,21 +648,21 @@ impl Shell {
             .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&filter_focus, cx))
             .child(icon("search", 18., theme::text()))
             .child(div().flex_1().min_w_0().child(self.filter.clone()));
-        let phone = super::room::phone();
         let actions = div()
             .debug_selector(|| "actions".into())
             .flex()
-            .when(folded, |d| d.flex_none())
-            .when(!folded, |d| d.min_w_0())
+            .when(folded && !tight, |d| d.flex_none())
+            .when(tight, |d| d.flex_1())
+            .when(!folded || tight, |d| d.min_w_0())
             .items_center()
             .gap(px(10.))
             .child(self.play_button("page-play", page.header.uri.clone(), first, cx))
             .child(shuffle)
-            .children(all_files.then(|| self.files_actions(narrow, cx)).into_iter().flatten())
-            .children(save)
+            .children((all_files && !tight).then(|| self.files_actions(narrow, cx)).into_iter().flatten())
+            .children(save.filter(|_| !tight))
             .children(locate)
-            .children(find_twins)
-            .when(!phone || !folded, |d| d.child(find))
+            .children(find_twins.filter(|_| !tight))
+            .when(!phone || !folded || finding, |d| d.child(find))
             .into_any_element();
         let (in_header, in_bar) = if folded { (None, Some(actions)) } else { (Some(actions), None) };
         let header = self.header(&page.header, length, in_header, cx);
@@ -670,7 +676,7 @@ impl Shell {
         };
         let bar = in_bar.map(|actions| {
             let title = label(page.header.title.clone(), 22., FontWeight::BOLD, theme::text()).flex_1().min_w_0().truncate();
-            super::menu::reveal(div().h(px(FOLDED_H)).flex().items_center().gap(px(14.)).child(fold_cover).child(title).child(actions), "page-fold-title", 8.)
+            super::menu::reveal(div().h(px(FOLDED_H)).flex().items_center().gap(px(14.)).child(fold_cover).children((!tight).then_some(title)).child(actions), "page-fold-title", 8.)
         });
 
         let columns = div()
@@ -741,8 +747,44 @@ impl Shell {
             .child(
                 div().debug_selector(|| "songs".into()).relative().flex_1().min_h_0().flex().flex_col().child(list).child(
                     super::scroll::bar(self.list_scroll.clone(), self.bar_held.clone()).right(px(-18.)).top_0().bottom(px(floor())),
-                ),
+                )
+                .child(self.to_top(cx)),
             )
+            .into_any_element()
+    }
+
+    fn to_top(&self, cx: &mut Context<Self>) -> AnyElement {
+        let climbing = self.climb.going();
+        // On a narrow page the bar for selected songs takes its place.
+        let shown = super::scroll::far_down(&self.list_scroll) && (self.main_w >= NARROW || self.picks.rows.is_empty());
+        let button = theme::docked(div(), TOP_BUTTON / 2.)
+            .id("to-top")
+            .debug_selector(|| "to-top".into())
+            .size(px(TOP_BUTTON))
+            .flex()
+            .items_center()
+            .justify_center()
+            .occlude()
+            .cursor_pointer()
+            .child(super::motion::halo("to-top", theme::haze(), TOP_BUTTON / 2.))
+            // While the list is on its way, the same button stops it.
+            .children((!climbing).then(super::touch::steady).flatten())
+            .child(icon("chevron-up", 20., theme::text()))
+            .tooltip(super::tip("Back to top"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.wheel.stop();
+                this.climb.start(this.list_scroll.clone(), cx.entity_id(), window, cx);
+                cx.notify();
+            }));
+        let ease = gpui::SpringAnimation::new(super::library::PANEL_SPRING).to(px(if shown { 100. } else { 0. }));
+        div()
+            .absolute()
+            .right_0()
+            .bottom(px(floor()))
+            .with_spring("to-top-in", ease, move |el, at| {
+                let t = (unpx(at) / 100.).clamp(0., 1.);
+                if t < 0.02 { el } else { el.opacity(t).mb(px(8. * (t - 1.))).child(button) }
+            })
             .into_any_element()
     }
 
@@ -900,7 +942,7 @@ impl Shell {
             .cursor_pointer()
             .bg(theme::line())
             .child(shine("home-sign-in"))
-            .child(icon("link", 24., theme::soft()))
+            .child(icon("link", 26., theme::soft()))
             .child(words("Sign in with Spotify", "Needs Premium".into(), theme::text(), theme::soft()))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.model.update(cx, |m, cx| {
@@ -912,7 +954,7 @@ impl Shell {
             .cursor_pointer()
             .bg(theme::line())
             .child(shine("home-lyrics"))
-            .child(icon("lyrics", 24., theme::soft()))
+            .child(icon("lyrics", 26., theme::soft()))
             .child(words("Open the lyrics", "They follow the song".into(), theme::text(), theme::soft()))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.model.update(cx, |m, cx| {

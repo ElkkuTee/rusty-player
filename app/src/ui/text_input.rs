@@ -1,16 +1,18 @@
 // Adapted from gpui 0.3.0 examples/input.rs (Apache-2.0, Zed Industries).
+use std::cell::RefCell;
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler,
-    EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
-    UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, relative, size,
+    Action, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementId, ElementInputHandler, Entity, EntityInputHandler,
+    EventEmitter, FocusHandle, Focusable, FontWeight, GlobalElementId, HitboxBehavior, KeyBinding, LayoutId, LongPressEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun, TouchPhase,
+    UTF16Selection, UnderlineStyle, Window, actions, anchored, canvas, deferred, div, fill, point, prelude::*, relative, size,
 };
 use unicode_segmentation::*;
 
-use super::theme;
+use super::touch::Hot as _;
 use super::zoom::{letters, px};
+use super::{label, theme};
 
 actions!(
     text_input,
@@ -19,6 +21,16 @@ actions!(
 
 const CONTEXT: &str = "TextInput";
 const DOT: &str = "•";
+const TOOL_H: f32 = 40.;
+
+thread_local! {
+    static TYPING: RefCell<Option<(FocusHandle, Bounds<Pixels>)>> = const { RefCell::new(None) };
+}
+
+/// The field that has the keyboard, and where it was drawn last.
+pub(super) fn typing(window: &Window) -> Option<(FocusHandle, Bounds<Pixels>)> {
+    TYPING.with_borrow(Clone::clone).filter(|(field, _)| field.is_focused(window))
+}
 
 pub fn bind_keys(cx: &mut App) {
     let c = Some(CONTEXT);
@@ -56,6 +68,10 @@ pub struct TextInput {
     last_bounds: Option<Bounds<Pixels>>,
     scroll: Pixels,
     is_selecting: bool,
+    /// The word a finger is held on.
+    held: Option<Range<usize>>,
+    /// Whether the buttons to copy and paste show, which only a finger needs.
+    tools: bool,
     masked: bool,
     letter: f32,
 }
@@ -75,6 +91,8 @@ impl TextInput {
             last_bounds: None,
             scroll: Pixels::ZERO,
             is_selecting: false,
+            held: None,
+            tools: false,
             masked: false,
             letter: 14.,
         }
@@ -109,12 +127,22 @@ impl TextInput {
         if self.content != text {
             self.content = text.to_owned().into();
             self.selected_range = text.len()..text.len();
-            self.marked_range = None;
+            self.forget_word();
+            self.tools = false;
             cx.notify();
         }
     }
 
+    /// The keyboard of a phone keeps the word it works on to itself, and would bring it back after a change it didn't make.
+    fn forget_word(&mut self) {
+        if self.marked_range.take().is_some() {
+            #[cfg(target_os = "android")]
+            gpui_mobile::show_keyboard();
+        }
+    }
+
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.tools = false;
         cx.emit(InputEvent::Changed(self.content.to_string()));
         cx.notify();
     }
@@ -156,15 +184,29 @@ impl TextInput {
         self.move_to(self.content.len(), window, cx);
     }
 
-    fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+    fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
         cx.emit(InputEvent::Submit(self.content.to_string()));
+        if crate::mobile() {
+            // The keyboard is in the way of what comes next.
+            window.blur(cx);
+        }
+    }
+
+    fn escape(&mut self, _: &Clear, window: &mut Window, cx: &mut Context<Self>) {
+        // On a phone this is Back or the keyboard's own arrow, and both only put the keyboard away.
+        if crate::mobile() {
+            window.blur(cx);
+            cx.notify();
+        } else {
+            self.clear(&Clear, window, cx);
+        }
     }
 
     pub fn clear(&mut self, _: &Clear, window: &mut Window, cx: &mut Context<Self>) {
         if !self.content.is_empty() {
             self.content = "".into();
             self.selected_range = 0..0;
-            self.marked_range = None;
+            self.forget_word();
             window.notify_text_input_changed(&self.focus_handle);
             self.changed(cx);
         } else {
@@ -195,13 +237,137 @@ impl TextInput {
     }
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.is_selecting = true;
         window.focus(&self.focus_handle, cx);
-        if event.modifiers.shift {
-            self.select_to(self.index_for_mouse_position(event.position), window, cx);
-        } else {
-            self.move_to(self.index_for_mouse_position(event.position), window, cx)
+        self.forget_word();
+        self.tools = false;
+        #[cfg(target_os = "android")]
+        if crate::android::covered().is_some_and(|c| c.keyboard == 0) {
+            gpui_mobile::show_keyboard();
         }
+        let at = self.index_for_mouse_position(event.position);
+        self.is_selecting = event.click_count < 2;
+        match event.click_count {
+            2 => self.select(self.word_at(at), window, cx),
+            3.. => self.select(0..self.content.len(), window, cx),
+            _ if event.modifiers.shift => self.select_to(at, window, cx),
+            _ => self.move_to(at, window, cx),
+        }
+        // Two quick taps are how a finger selects a word too.
+        self.tools = event.click_count > 1 && window.last_input_was_touch();
+    }
+
+    fn select(&mut self, range: Range<usize>, window: &Window, cx: &mut Context<Self>) {
+        self.selected_range = range;
+        self.selection_reversed = false;
+        window.notify_text_selection_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    fn word_at(&self, offset: usize) -> Range<usize> {
+        if self.masked { 0..self.content.len() } else { word_in(&self.content, offset) }
+    }
+
+    /// A finger that stays on a word selects it, and more when it moves on.
+    fn hold(&mut self, e: &LongPressEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.index_for_mouse_position(e.position);
+        match e.phase {
+            TouchPhase::Started => {
+                window.focus(&self.focus_handle, cx);
+                self.forget_word();
+                let word = self.word_at(at);
+                self.tools = false;
+                self.held = Some(word.clone());
+                self.select(word, window, cx);
+                #[cfg(target_os = "android")]
+                crate::android::buzz();
+            }
+            TouchPhase::Moved => {
+                if let Some(word) = self.held.clone() {
+                    self.select(word.start.min(at)..word.end.max(at), window, cx);
+                }
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.held = None;
+                self.tools = true;
+                cx.notify();
+            }
+        }
+    }
+
+    fn holds(cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.weak_entity();
+        canvas(
+            |b, window, _| window.insert_hitbox(b, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    let starts = e.phase == TouchPhase::Started && hitbox.is_hovered(window);
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let ours = view.update(cx, |input, cx| {
+                        let ours = starts || e.phase != TouchPhase::Started && input.held.is_some();
+                        if ours {
+                            input.hold(e, window, cx);
+                        }
+                        ours
+                    });
+                    if ours.unwrap_or(false) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(px(-10.))
+        .bottom(px(-10.))
+    }
+
+    /// What Ctrl + X, C, V and A do on a keyboard with those keys.
+    fn tool_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let field = self.last_bounds.filter(|_| self.tools && self.focus_handle.is_focused(window))?;
+        let selected = !self.selected_range.is_empty();
+        let everything = self.selected_range == (0..self.content.len());
+        let tool = |id: &'static str, name: &'static str, action: fn() -> Box<dyn Action>, cx: &mut Context<Self>| {
+            let focus = self.focus_handle.clone();
+            div()
+                .id(id)
+                .h(px(TOOL_H))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .rounded(px(TOOL_H / 2.))
+                .hot(theme::selected())
+                .child(label(name, 14., FontWeight::SEMIBOLD, theme::text()))
+                // The press took the keyboard away from the field.
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    window.focus(&focus, cx);
+                })
+                .on_click(cx.listener(move |input, _, window, cx| {
+                    cx.stop_propagation();
+                    input.tools = action().partial_eq(&SelectAll);
+                    window.dispatch_action(action(), cx);
+                    cx.notify();
+                }))
+        };
+        let start = self.last_layout.as_ref().map_or(Pixels::ZERO, |line| line.x_for_index(self.shown(self.selected_range.start)));
+        let bar = theme::docked(div(), TOOL_H / 2. + 2.)
+            .p(px(2.))
+            .flex()
+            .occlude()
+            .children(super::touch::steady())
+            .when(selected && !self.masked, |d| {
+                d.child(tool("text-cut", "Cut", || Box::new(Cut), cx)).child(tool("text-copy", "Copy", || Box::new(Copy), cx))
+            })
+            .child(tool("text-paste", "Paste", || Box::new(Paste), cx))
+            .when(!everything, |d| d.child(tool("text-all", "Select all", || Box::new(SelectAll), cx)));
+        let at = point(field.left() + start - px(20.), field.top() - px(TOOL_H + 20.));
+        let (above, ..) = super::room::now().covered;
+        let edges = gpui::Edges { top: px(above + 8.), right: px(12.), bottom: px(8.), left: px(12.) };
+        Some(deferred(anchored().position(at).snap_to_window_with_margin(edges).child(bar)).with_priority(3))
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, _: &mut Context<Self>) {
@@ -216,6 +382,7 @@ impl TextInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.forget_word();
             self.replace_text_in_range(None, &text.replace('\n', " "), window, cx);
         }
     }
@@ -229,6 +396,7 @@ impl TextInput {
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() && !self.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(self.content[self.selected_range.clone()].to_string()));
+            self.forget_word();
             self.replace_text_in_range(None, "", window, cx)
         }
     }
@@ -370,6 +538,12 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The keyboard of a phone has no Enter key, only a line break. A field has one line.
+        let sent = new_text.ends_with('\n');
+        let new_text = &new_text.trim_end_matches('\n').replace('\n', " ");
+        if sent && new_text.is_empty() {
+            return self.submit(&Submit, window, cx);
+        }
         let range = range_utf16
             .as_ref()
             .map(|r| self.range_from_utf16(r))
@@ -381,6 +555,9 @@ impl EntityInputHandler for TextInput {
         self.marked_range.take();
         window.notify_text_input_changed(&self.focus_handle);
         self.changed(cx);
+        if sent {
+            self.submit(&Submit, window, cx);
+        }
     }
 
     fn replace_and_mark_text_in_range(
@@ -391,6 +568,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let new_text = &new_text.replace('\n', " ");
         let range = range_utf16
             .as_ref()
             .map(|r| self.range_from_utf16(r))
@@ -453,6 +631,17 @@ impl EntityInputHandler for TextInput {
             return None;
         }
         Some(self.offset_to_utf16(self.real(last_layout.closest_index_for_x(line_point.x))))
+    }
+}
+
+fn word_in(text: &str, offset: usize) -> Range<usize> {
+    let words = || text.split_word_bound_indices().map(|(at, word)| (at..at + word.len(), word));
+    let found = words().find(|(range, _)| range.contains(&offset)).or_else(|| words().next_back());
+    match found {
+        // Between two words the one before is meant.
+        Some((range, word)) if word.trim().is_empty() => words().take_while(|(r, _)| r.end <= range.start).last().map_or(range, |(r, _)| r),
+        Some((range, _)) => range,
+        None => 0..0,
     }
 }
 
@@ -605,6 +794,9 @@ impl Element for TextElement {
                 window.paint_quad(cursor);
             }
         });
+        if focus_handle.is_focused(window) {
+            TYPING.set(Some((focus_handle.clone(), bounds)));
+        }
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
@@ -614,8 +806,10 @@ impl Element for TextElement {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tools = self.tool_bar(window, cx);
         div()
+            .relative()
             .flex()
             .flex_1()
             .min_w_0()
@@ -636,7 +830,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::submit))
-            .on_action(cx.listener(Self::clear))
+            .on_action(cx.listener(Self::escape))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -644,7 +838,9 @@ impl Render for TextInput {
             .text_size(letters(self.letter))
             .line_height(letters(self.letter + 6.))
             .text_color(theme::text())
+            .children(crate::mobile().then(|| Self::holds(cx)))
             .child(TextElement { input: cx.entity() })
+            .children(tools)
     }
 }
 
@@ -656,7 +852,7 @@ impl Focusable for TextInput {
 
 #[cfg(test)]
 mod tests {
-    use super::scroll_to_cursor;
+    use super::{scroll_to_cursor, word_in};
     use gpui::px;
 
     #[test]
@@ -667,5 +863,15 @@ mod tests {
         assert_eq!(at(150., 200., 250.), px(150.), "moving inside the visible part does not scroll");
         assert_eq!(at(150., 40., 250.), px(40.), "moving left of it scrolls back");
         assert_eq!(at(150., 120., 120.), px(20.), "deleting leaves no gap at the end");
+    }
+
+    #[test]
+    fn two_clicks_select_the_word_under_them() {
+        let text = "Moon river, wider";
+        let word = |at| &text[word_in(text, at)];
+        assert_eq!([word(0), word(3), word(6), word(text.len())], ["Moon", "Moon", "river", "wider"]);
+        assert_eq!(word(4), "Moon", "the space after a word belongs to it");
+        assert_eq!(word_in("", 0), 0..0);
+        assert_eq!(word_in("  ", 1), 0..2);
     }
 }

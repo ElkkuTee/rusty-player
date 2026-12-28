@@ -6,8 +6,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::android::{Showing, run_in_web_player, show_playback, start_web_player, stop_web_player, web_player_token};
-use crate::backend::Msg;
-use crate::player::{Command, Status};
+use crate::backend::{Msg, OnPhone};
+use crate::player::{Command, QueueEntry, Status};
 use crate::web_api::WebApi;
 use crate::web_api::library::DEVICE_NAME;
 use crate::web_api::player::{Remote, at_the_start, ends, from_web_player};
@@ -21,6 +21,8 @@ const SIGN_IN_AGAIN: &str = "Sign out in Settings > Connection and sign in again
 static DEVICE: Mutex<Option<String>> = Mutex::new(None);
 /// What plays, and when the page said so.
 static NOW: Mutex<Option<(Remote, Instant)>> = Mutex::new(None);
+/// What Spotify plays next, and what the player said when that was asked.
+static NEXT: Mutex<(String, Vec<QueueEntry>)> = Mutex::new((String::new(), Vec::new()));
 /// When the person last asked for the next song.
 static SKIPPED: Mutex<Option<Instant>> = Mutex::new(None);
 static TROUBLE: Mutex<&str> = Mutex::new(UNREACHED);
@@ -29,6 +31,12 @@ static COVER: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
 /// Whether the lock screen shows a song from here, and not one of the person's own files.
 static SHOWS: AtomicBool = AtomicBool::new(false);
 static HEARD: OnceLock<async_channel::Sender<(String, String)>> = OnceLock::new();
+static TOLD: OnceLock<async_channel::Sender<Msg>> = OnceLock::new();
+/// How it goes, and how often that has changed.
+static GOES: Mutex<(OnPhone, u64)> = Mutex::new((OnPhone::Off, 0));
+
+/// The page can load and then never say a word.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 pub fn device() -> Option<String> {
     DEVICE.lock().unwrap().clone()
@@ -48,7 +56,33 @@ pub fn now() -> Option<Remote> {
     Some(remote)
 }
 
+/// Counts up with each change.
+fn goes(now: OnPhone) -> u64 {
+    let mut state = GOES.lock().unwrap();
+    if state.0 != now {
+        *state = (now, state.1 + 1);
+        if let Some(tell) = TOLD.get() {
+            let _ = tell.try_send(Msg::OnPhone(now));
+        }
+    }
+    state.1
+}
+
+fn fails(why: &'static str) {
+    *TROUBLE.lock().unwrap() = why;
+    goes(OnPhone::Failed(why));
+}
+
 pub fn start() {
+    if device().is_none() {
+        let turn = goes(OnPhone::Starting);
+        tokio::spawn(async move {
+            tokio::time::sleep(PATIENCE).await;
+            if *GOES.lock().unwrap() == (OnPhone::Starting, turn) {
+                fails(UNREACHED);
+            }
+        });
+    }
     start_web_player(DEVICE_NAME);
 }
 
@@ -56,6 +90,7 @@ pub fn stop() {
     stop_web_player();
     *DEVICE.lock().unwrap() = None;
     *NOW.lock().unwrap() = None;
+    goes(OnPhone::Off);
     show();
 }
 
@@ -69,6 +104,7 @@ pub fn heard(what: String, more: String) {
 pub fn listen(api: WebApi, http: reqwest::Client, out: async_channel::Sender<Msg>) {
     let (tell, hear) = async_channel::unbounded();
     let _ = HEARD.set(tell);
+    let _ = TOLD.set(out.clone());
     tokio::spawn(async move {
         let (mut renew, mut refused) = (false, false);
         while let Ok((what, more)) = hear.recv().await {
@@ -79,6 +115,7 @@ pub fn listen(api: WebApi, http: reqwest::Client, out: async_channel::Sender<Msg
                         log::warn!("web player gets no token: {e}");
                         // The page would wait for it forever.
                         stop();
+                        fails(UNREACHED);
                     }
                 },
                 "ready" => {
@@ -86,6 +123,7 @@ pub fn listen(api: WebApi, http: reqwest::Client, out: async_channel::Sender<Msg
                     refused = false;
                     *TROUBLE.lock().unwrap() = UNREACHED;
                     *DEVICE.lock().unwrap() = Some(more);
+                    goes(OnPhone::Ready);
                 }
                 "state" => state(&more, &api, &http, &out).await,
                 "gone" => {
@@ -95,14 +133,18 @@ pub fn listen(api: WebApi, http: reqwest::Client, out: async_channel::Sender<Msg
                 _ => {
                     log::warn!("web player {what}: {more}");
                     match what.as_str() {
-                        "not_ready" => *DEVICE.lock().unwrap() = None,
-                        "initialization_error" => *TROUBLE.lock().unwrap() = TOO_OLD,
-                        "account_error" => *TROUBLE.lock().unwrap() = NO_PREMIUM,
+                        "not_ready" => {
+                            *DEVICE.lock().unwrap() = None;
+                            goes(OnPhone::Starting);
+                        }
+                        "initialization_error" => fails(TOO_OLD),
+                        "account_error" => fails(NO_PREMIUM),
                         "authentication_error" if !refused => {
                             (refused, renew) = (true, true);
                             start();
                         }
-                        "authentication_error" => *TROUBLE.lock().unwrap() = SIGN_IN_AGAIN,
+                        "authentication_error" => fails(SIGN_IN_AGAIN),
+                        "offline" | "refused" => fails(UNREACHED),
                         _ => {}
                     }
                 }
@@ -112,7 +154,7 @@ pub fn listen(api: WebApi, http: reqwest::Client, out: async_channel::Sender<Msg
 }
 
 async fn state(said: &str, api: &WebApi, http: &reqwest::Client, out: &async_channel::Sender<Msg>) {
-    let Some((remote, last)) = from_web_player(said) else {
+    let Some((mut remote, last)) = from_web_player(said) else {
         // Another device took over, or nothing plays anymore.
         *NOW.lock().unwrap() = None;
         show();
@@ -125,6 +167,7 @@ async fn state(said: &str, api: &WebApi, http: &reqwest::Client, out: &async_cha
         return;
     };
     let song = remote.item.clone().unwrap_or_default();
+    remote.upcoming = up_next(&remote, api, out);
     let was = now();
     *NOW.lock().unwrap() = Some((remote.clone(), Instant::now()));
     log::debug!("web player state: {:?} at {} last {last}", remote.status, remote.position.position_ms);
@@ -145,6 +188,53 @@ async fn state(said: &str, api: &WebApi, http: &reqwest::Client, out: &async_cha
             }
         });
     }
+}
+
+/// The page only knows the next song or two. Spotify's servers know more, but hear of a change a moment later.
+fn up_next(remote: &Remote, api: &WebApi, out: &async_channel::Sender<Msg>) -> Vec<QueueEntry> {
+    let near = remote.upcoming.clone();
+    let uris: Vec<&str> = remote.item.iter().chain(near.iter().map(|q| &q.item)).map(|i| i.uri.as_str()).collect();
+    let asked = format!("{uris:?} {:?}", remote.options);
+    let mut next = NEXT.lock().unwrap();
+    if next.0 == asked {
+        return if next.1.is_empty() { near } else { next.1.clone() };
+    }
+    *next = (asked.clone(), Vec::new());
+    let Some(first) = near.first().map(|q| q.item.name().to_owned()) else { return near };
+    let (api, out) = (api.clone(), out.clone());
+    tokio::spawn(async move {
+        for pause in [700, 1500, 3000] {
+            tokio::time::sleep(Duration::from_millis(pause)).await;
+            if NEXT.lock().unwrap().0 != asked {
+                return;
+            }
+            let all = match api.up_next().await {
+                Ok(all) => all,
+                Err(e) => {
+                    log::warn!("next songs: {e}");
+                    continue;
+                }
+            };
+            if all.first().is_none_or(|q| q.item.name() != first) {
+                continue;
+            }
+            {
+                let mut next = NEXT.lock().unwrap();
+                if next.0 != asked {
+                    return;
+                }
+                next.1 = all.clone();
+            }
+            if let Some((remote, _)) = &mut *NOW.lock().unwrap() {
+                remote.upcoming = all;
+            }
+            if let Some(remote) = now() {
+                let _ = out.send(Msg::Remote(Some(remote))).await;
+            }
+            return;
+        }
+    });
+    near
 }
 
 /// Android wants the cover as a file.
@@ -222,9 +312,9 @@ pub fn does(command: &Command) -> bool {
         Command::Pause => "player.pause()".into(),
         Command::SkipNext => {
             *SKIPPED.lock().unwrap() = Some(Instant::now());
-            "player.nextTrack()".into()
+            "skip('nextTrack')".into()
         }
-        Command::SkipPrev => "player.previousTrack()".into(),
+        Command::SkipPrev => "skip('previousTrack')".into(),
         Command::Seek { position_ms } => format!("player.seek({position_ms})"),
         _ => return false,
     });

@@ -109,7 +109,16 @@ impl Shell {
         cx.intercept_keystrokes(move |press, window, cx| {
             if press.keystroke.key == "escape" {
                 cx.stop_propagation();
-                me.update(cx, |this, cx| this.dismiss(window, cx)).ok();
+                me.update(cx, |this, cx| {
+                    // While someone types it only puts the keyboard away.
+                    if super::text_input::typing(window).is_some() {
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    } else {
+                        this.dismiss(window, cx);
+                    }
+                })
+                .ok();
             }
         })
         .detach();

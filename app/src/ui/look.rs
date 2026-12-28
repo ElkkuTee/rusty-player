@@ -18,6 +18,7 @@ use super::sky::{Kind, Scene, thumbnail};
 use super::theme::{self, Palette};
 use super::zoom::px;
 use super::{icon, label};
+use super::touch::Hot as _;
 use crate::look::{Backdrop, Look, Picture, TEXT_SIZES, Theme};
 use crate::nav::Route;
 use crate::store::{Prefs, ZOOMS};
@@ -145,7 +146,7 @@ fn swatch(theme: Theme, cover: Option<Rgba>) -> AnyElement {
         .child(line(wide - 44., p.text_2));
     let dot = div().absolute().right(px(12.)).bottom(px(14.)).size(px(24.)).rounded_full().bg(p.accent).shadow(vec![theme::glow(p.accent, 0.35, 12.)]);
     let note = (theme == Theme::Song).then(|| div().absolute().right(px(17.)).bottom(px(19.)).child(icon("disc", 14., p.on_accent)));
-    div().size_full().bg(sky).child(glass).child(dot).children(note).into_any_element()
+    div().size_full().rounded(px(TILE_R)).bg(sky).child(glass).child(dot).children(note).into_any_element()
 }
 
 impl Shell {
@@ -384,9 +385,9 @@ impl Shell {
         let tiles = Backdrop::ALL.iter().enumerate().map(|(i, &b)| {
             let empty = b == Backdrop::Picture && look.picture.is_none();
             let face = match previews.iter().find(|(of, _)| *of == b).filter(|_| !empty) {
-                Some((_, sheet)) => img(sheet.clone()).size_full().into_any_element(),
-                None if empty => div().size_full().bg(theme::key()).flex().items_center().justify_center().child(icon("plus", 22., theme::soft())).into_any_element(),
-                None => div().size_full().bg(theme::key()).into_any_element(),
+                Some((_, sheet)) => img(sheet.clone()).size_full().aspect_ratio(tile_w() / TILE_H).object_fit(gpui::ObjectFit::Cover).rounded(px(TILE_R)).into_any_element(),
+                None if empty => div().size_full().rounded(px(TILE_R)).bg(theme::key()).flex().items_center().justify_center().child(icon("plus", 22., theme::soft())).into_any_element(),
+                None => div().size_full().rounded(px(TILE_R)).bg(theme::key()).into_any_element(),
             };
             tile(("backdrop", i), b.name(), look.backdrop == b, face).on_click(cx.listener(move |this, _, _, cx| this.pick_backdrop(b, cx)))
         });
@@ -443,7 +444,7 @@ impl Shell {
                                 .rounded(px(12.))
                                 .cursor_pointer()
                                 .when(on, |d| d.bg(theme::key()))
-                                .hover(|s| s.bg(theme::haze()))
+                                .hot(theme::haze())
                                 .font_family(name.clone())
                                 .child(label(name, 15., FontWeight::NORMAL, if on { theme::accent() } else { theme::text() }).truncate())
                                 .on_click(cx.listener(move |this, _, _, cx| this.pick_look(cx, |l| l.font = (picked != theme::USUAL_FONT).then(|| picked.to_string()))))

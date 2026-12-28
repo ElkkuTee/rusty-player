@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use gpui::{Animation, AnimationExt, AnyElement, App, Div, ElementId, IntoElement, ParentElement, RenderOnce, Rgba, SpringAnimation, SpringConfig, Styled, Window, div, prelude::*};
 
+use super::touch::Near;
 use super::zoom::px;
 
 const QUICK: SpringConfig = SpringConfig::new(900., 60., 1.);
@@ -23,19 +24,23 @@ pub(super) fn over(id: impl Into<ElementId>, frame: Div, draw: impl FnOnce(f32) 
 
 impl RenderOnce for Over {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let hovered = window.use_keyed_state((self.id.clone(), "over"), cx, |_, _| false);
-        let target = if *hovered.read(cx) { STEPS } else { 0. };
+        let near = window.use_keyed_state((self.id.clone(), "over"), cx, |_, _| Near::default());
+        let target = if *near.read(cx) == Near::default() { 0. } else { STEPS };
+        let feel = crate::mobile().then(|| super::touch::feel(&near));
         let draw = self.draw;
         self.frame
             .id(self.id.clone())
-            .on_hover(move |now, _, cx| {
-                hovered.update(cx, |was, cx| {
-                    if was != now {
-                        *was = *now;
+            .on_hover(move |now, window, cx| {
+                // Where a finger was last is no place that anything points at.
+                let on = *now && !window.last_input_was_touch();
+                near.update(cx, |near, cx| {
+                    if near.mouse != on {
+                        near.mouse = on;
                         cx.notify();
                     }
                 })
             })
+            .children(feel)
             .with_spring((self.id, "ease"), SpringAnimation::new(QUICK).to(gpui::px(target)), move |el, at| {
                 el.child(draw((f32::from(at) / STEPS).clamp(0., 1.)))
             })

@@ -3,8 +3,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, DispatchPhase, HitboxBehavior, IntoElement, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollHandle, Styled, TouchPhase, Window, canvas, fill, point, size,
+    App, Bounds, DispatchPhase, EntityId, HitboxBehavior, IntoElement, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollHandle, Styled, TouchDragEvent, TouchPhase, Window, canvas, fill, point, size,
 };
 
 use super::theme;
@@ -95,6 +95,89 @@ impl Wheel {
     }
 }
 
+/// How fast a list returns to its top. It starts and ends softly.
+const CLIMB: f32 = 14.;
+/// A list this far down can return.
+const FAR: f32 = 400.;
+
+fn left_to_climb(from: f32, passed: f32) -> f32 {
+    let t = CLIMB * passed;
+    let left = from * (1. + t) * (-t).exp();
+    if left < 0.5 { 0. } else { left }
+}
+
+/// Takes a list back to its top until something stops it.
+#[derive(Clone, Default)]
+pub struct Climb(Rc<Cell<Option<(f32, Instant)>>>);
+
+impl Climb {
+    pub fn going(&self) -> bool {
+        self.0.get().is_some()
+    }
+
+    pub fn stop(&self) -> bool {
+        self.0.take().is_some()
+    }
+
+    pub fn start(&self, of: impl Scrolls, view: EntityId, window: &Window, cx: &App) {
+        if cx.reduce_motion() {
+            return of.go(Pixels::ZERO);
+        }
+        let run = (f32::from(of.at()), Instant::now());
+        self.0.set(Some(run));
+        self.climb(run, of, view, window);
+    }
+
+    fn climb(&self, run: (f32, Instant), of: impl Scrolls, view: EntityId, window: &Window) {
+        let climb = self.clone();
+        window.on_next_frame(move |window, cx| {
+            if climb.0.get() != Some(run) {
+                return;
+            }
+            let left = left_to_climb(run.0, run.1.elapsed().as_secs_f32());
+            of.go(gpui::px(left));
+            if left == 0. {
+                climb.stop();
+            } else {
+                climb.climb(run, of, view, window);
+            }
+            cx.notify(view);
+        });
+    }
+
+    /// Scrolling, a click and a finger stop the list where it is. That is all they do, whatever is under them.
+    pub fn catch(&self) -> impl IntoElement {
+        let (scroll, press, touch) = (self.clone(), self.clone(), self.clone());
+        canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                window.on_mouse_event(move |_: &ScrollEvent, phase, _, _| {
+                    if phase == DispatchPhase::Capture {
+                        scroll.stop();
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && press.stop() {
+                        cx.stop_propagation();
+                    }
+                });
+                window.on_mouse_event(move |e: &TouchDragEvent, phase, _, _| {
+                    if phase == DispatchPhase::Capture && e.phase == TouchPhase::Started && touch.stop() {
+                        super::touch::only_stops();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+}
+
+/// Whether a list is far enough down to offer the way back.
+pub fn far_down(of: &impl Scrolls) -> bool {
+    of.at() > px(FAR)
+}
+
 pub trait Scrolls: Clone + 'static {
     fn at(&self) -> Pixels;
     fn max(&self) -> Pixels;
@@ -146,7 +229,7 @@ pub fn bar(of: impl Scrolls, held: Rc<Cell<Option<Pixels>>>) -> gpui::Canvas<gpu
         move |b, hitbox, window, _| {
             // A finger scrolls the page itself.
             if crate::mobile() {
-                return;
+                return super::touch::seen("page", point(Pixels::ZERO, of.at()));
             }
             let (tall, max) = (b.size.height, of.max());
             let Some(Thumb { top, height }) = thumb(tall, of.at(), max) else { return };
@@ -205,6 +288,18 @@ mod tests {
         glide.step(FRAME);
         glide.push(point(0., 100.));
         assert_eq!(glide.left.y, 100.);
+    }
+
+    #[test]
+    fn the_way_back_to_the_top_is_quick_and_soft_at_both_ends() {
+        for from in [500., 5_000., 200_000.] {
+            let at: Vec<f32> = (0..100).map(|i| left_to_climb(from, i as f32 / 60.)).take_while(|&left| left > 0.).collect();
+            assert!((30..75).contains(&at.len()), "{} frames from {from}", at.len());
+            assert!(at.is_sorted_by(|a, b| a > b), "it never turns around");
+            assert_eq!(at[0], from);
+            assert!(at[0] - at[1] < from * 0.03, "no jump at the start");
+            assert!(at[at.len() - 1] < 1., "and none at the end");
+        }
     }
 
     #[test]

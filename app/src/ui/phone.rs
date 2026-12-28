@@ -5,6 +5,7 @@ use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, 
 use super::player_bar::PlayerBar;
 use super::room::{self, MINI_H, NAV_GAP, NAV_H};
 use super::shell::Shell;
+use super::touch::Hot as _;
 use super::zoom::px;
 use super::{Model, art, icon, label, theme};
 use crate::nav::Route;
@@ -26,6 +27,7 @@ impl Shell {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
+                .relative()
                 .flex_1()
                 .h_full()
                 .flex()
@@ -33,6 +35,9 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .gap(px(3.))
+                .child(super::motion::over((id, 0usize), div().absolute().left_0().right_0().top(px(5.)).bottom(px(5.)), move |t| {
+                    div().size_full().rounded(px(high / 2. - 5.)).bg(theme::haze().opacity(t)).into_any_element()
+                }))
                 .child(icon(picture, 22., ink))
                 .child(label(name, 11., FontWeight::SEMIBOLD, ink))
         };
@@ -45,7 +50,7 @@ impl Shell {
             .flex()
             .items_center()
             .child(place("nav-home", "home", "Home", route == Route::Home && !library).on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx))))
-            .child(place("nav-search", "search", "Search", matches!(route, Route::Search(_)) && !library).on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx))))
+            .child(place("nav-search", "search", "Search", matches!(route, Route::Search(_)) && !library).on_click(cx.listener(|this, _, window, cx| this.visit_search(window, cx))))
             .child(if signed_in {
                 place("nav-library", "library", "Library", library).on_click(cx.listener(|this, _, _, cx| {
                     this.lib_open = true;
@@ -75,10 +80,10 @@ impl Shell {
             return screen.child(super::menu::slide(page, "sheet-in", 0., 60.)).children(toast).into_any_element();
         }
         let nav = (!bare).then(|| self.nav(cx));
-        let mini = (song && !bare).then(|| div().debug_selector(|| "player".into()).occlude().w_full().child(self.bar.clone()));
-        let dock = div().absolute().left(px(left + EDGE)).right(px(right + EDGE)).bottom(px(below + EDGE)).flex().gap(px(NAV_GAP));
+        let mini = (song && !bare).then(|| div().debug_selector(|| "player".into()).occlude().w_full().children(super::touch::steady()).child(self.bar.clone()));
+        let dock = div().absolute().left(px(left + EDGE)).right(px(right + EDGE)).bottom(px(room.low + EDGE)).flex().gap(px(NAV_GAP));
         let dock = if room.side_by_side { dock } else { dock.flex_col() };
-        screen.child(main).child(dock.children(mini.map(|m| m.flex_1())).children(nav.map(|n| div().flex_1().occlude().child(n)))).children(toast).into_any_element()
+        screen.child(main).child(dock.children(mini.map(|m| m.flex_1())).children(nav.map(|n| div().flex_1().occlude().children(super::touch::steady()).child(n)))).children(toast).into_any_element()
     }
 
     /// What the back button closes, nearest first. False when nothing is left to close.
@@ -117,6 +122,7 @@ impl PlayerBar {
         theme::docked(div(), 22.)
             .id("mini")
             .relative()
+            .child(super::motion::halo("mini", theme::haze(), 22.))
             .w_full()
             .h(px(MINI_H))
             .pl(px(8.))
@@ -137,7 +143,7 @@ impl PlayerBar {
                     .child(label(item.artists(), 13., FontWeight::NORMAL, theme::text_2()).truncate()),
             )
             .child(self.play(cx).on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()))
-            .child(Self::next(cx).debug_selector(|| "mini-next".into()).size(px(40.)).on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+            .child(Self::next_of(40., cx).debug_selector(|| "mini-next".into()).flex_none().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(line)
             .into_any_element()
     }
@@ -148,7 +154,12 @@ impl PlayerBar {
             (m.playback.clone(), *m.history.current() == Route::Lyrics, m.side_tab, m.devices_open, m.plays_files())
         };
         let ink = |on: bool| if on { theme::accent() } else { theme::soft() };
-        let big = |id: &'static str, picture: &'static str, size: f32, color: gpui::Rgba| Self::button(id, picture, size, color).size(px(48.));
+        let big = |id: &'static str, picture: &'static str, size: f32, color: gpui::Rgba| Self::button_of(48., id, picture, size, color).debug_selector(|| format!("sheet-{id}")).flex_none();
+        // Both rows have the same places, so that their buttons stand right below each other.
+        let places = |buttons: [Option<AnyElement>; 5]| {
+            let place = |(i, button): (usize, Option<AnyElement>)| div().w(px(if i == 2 { PLAY } else { 48. })).flex_none().flex().justify_center().children(button);
+            div().flex().items_center().justify_between().children(buttons.into_iter().enumerate().map(place))
+        };
         let time = |ms: f64| label(fmt_time(ms), 12., FontWeight::NORMAL, theme::soft());
         let times = div().flex().justify_between().child(time(self.position(cx))).child(time(p.duration_ms()));
         let play = {
@@ -164,59 +175,54 @@ impl PlayerBar {
                 .rounded_full()
                 .bg(theme::accent())
                 .shadow(vec![theme::glow(theme::accent(), 0.25, 30.)])
+                .touched(theme::accent_hi())
                 .child(icon(if playing { "pause" } else { "play" }, 28., theme::on_accent()))
                 .on_click(cx.listener(|this, _, _, cx| this.act(cx, Model::toggle_play)))
         };
-        let main = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(big("shuffle", "shuffle", 20., ink(p.shuffle)).on_click(cx.listener(|this, _, _, cx| {
-                this.act(cx, |m| {
-                    let c = m.playback.toggle_shuffle();
-                    m.send([c]);
-                })
-            })))
-            .child(big("prev", "prev", 26., theme::text()).on_click(cx.listener(|this, _, _, cx| this.act(cx, |m| m.skip_prev()))))
-            .child(play)
-            .child(big("next", "next", 26., theme::text()).on_click(cx.listener(|this, _, _, cx| this.act(cx, Model::skip_next))))
-            .child(big("repeat", if p.repeat == Repeat::Track { "repeat-one" } else { "repeat" }, 20., ink(p.repeat != Repeat::Off)).on_click(cx.listener(|this, _, _, cx| {
-                this.act(cx, |m| {
-                    let commands = m.playback.cycle_repeat();
-                    m.send(commands);
-                })
-            })));
+        let shuffle = big("shuffle", "shuffle", 20., ink(p.shuffle)).on_click(cx.listener(|this, _, _, cx| {
+            this.act(cx, |m| {
+                let c = m.playback.toggle_shuffle();
+                m.send([c]);
+            })
+        }));
+        let prev = big("prev", "prev", 26., theme::text()).on_click(cx.listener(|this, _, _, cx| this.act(cx, |m| m.skip_prev())));
+        let next = big("next", "next", 26., theme::text()).on_click(cx.listener(|this, _, _, cx| this.act(cx, Model::skip_next)));
+        let repeat = big("repeat", if p.repeat == Repeat::Track { "repeat-one" } else { "repeat" }, 20., ink(p.repeat != Repeat::Off)).on_click(cx.listener(|this, _, _, cx| {
+            this.act(cx, |m| {
+                let commands = m.playback.cycle_repeat();
+                m.send(commands);
+            })
+        }));
+        let main = places([shuffle, prev, play, next, repeat].map(|b| Some(b.into_any_element())));
         let like = p.saved.zip(p.uri().map(str::to_owned)).filter(|_| p.signed_in == Some(true) && !files).map(|(saved, uri)| {
             big("like", if saved { "liked" } else { "like" }, 22., ink(saved)).on_click(cx.listener(move |this, _, _, cx| {
                 let uri = uri.clone();
                 this.act(cx, |m| m.set_saved(uri, !saved));
             }))
         });
-        let more = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .children(like)
-            .child(big("lyrics", "lyrics", 20., ink(on_lyrics)).on_click(cx.listener(|this, _, _, cx| {
-                this.act(cx, |m| {
-                    m.close_side();
-                    if *m.history.current() != Route::Lyrics {
-                        m.toggle_lyrics();
-                    }
-                })
-            })))
-            .child(big("bar-queue", "queue", 20., ink(tab == super::SideTab::Queue)).on_click(cx.listener(|this, _, _, cx| {
-                this.act(cx, |m| m.side_tab = if m.side_tab == super::SideTab::Queue { super::SideTab::Playing } else { super::SideTab::Queue })
-            })))
-            .when(!files, |d| d.child(big("devices", "devices", 20., ink(devices)).on_click(cx.listener(|this, e, _, cx| {
-                this.model.update(cx, |m, cx| {
-                    if !m.just_dismissed(e) {
-                        m.toggle_devices();
-                        cx.notify();
-                    }
-                })
-            }))))
-            .child(self.sleep_button(false, cx));
+        let lyrics = big("lyrics", "lyrics", 20., ink(on_lyrics)).on_click(cx.listener(|this, _, _, cx| {
+            this.act(cx, |m| {
+                m.close_side();
+                if *m.history.current() != Route::Lyrics {
+                    m.toggle_lyrics();
+                }
+            })
+        }));
+        let queue = big("bar-queue", "queue", 20., ink(tab == super::SideTab::Queue)).on_click(cx.listener(|this, _, _, cx| {
+            this.act(cx, |m| m.side_tab = if m.side_tab == super::SideTab::Queue { super::SideTab::Playing } else { super::SideTab::Queue })
+        }));
+        let devices = (!files).then(|| big("devices", "devices", 20., ink(devices)).on_click(cx.listener(|this, e, _, cx| {
+            this.model.update(cx, |m, cx| {
+                if !m.just_dismissed(e) {
+                    m.toggle_devices();
+                    cx.notify();
+                }
+            })
+        })));
+        let sleep = self.sleep_button(false, cx);
+        let (lyrics, queue, sleep) = (Some(lyrics.into_any_element()), Some(queue.into_any_element()), Some(sleep.into_any_element()));
+        // Files have no likes and no other devices. The rest spreads out, still below the buttons above.
+        let more = places(if files { [lyrics, None, queue, None, sleep] } else { [like.map(IntoElement::into_any_element), lyrics, queue, devices.map(IntoElement::into_any_element), sleep] });
         div().w_full().flex().flex_col().gap(px(14.)).child(div().flex().flex_col().gap(px(2.)).child(self.seek(cx)).child(times)).child(main).child(more).into_any_element()
     }
 }

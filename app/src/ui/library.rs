@@ -9,6 +9,7 @@ use super::menu::Target;
 use super::shell::{LIB_W, LibFilter, LibSort, RAIL_W, Shell};
 use super::{art, icon, label, theme};
 use super::zoom::{px, unpx};
+use super::touch::Hot as _;
 use crate::nav::Route;
 use crate::web_api::library::Card;
 
@@ -191,7 +192,7 @@ impl Shell {
                         .rounded(px(10.))
                         .cursor_pointer()
                         .when(selected, |d| d.bg(theme::selected()))
-                        .when(!selected, |d| d.hover(|s| s.bg(theme::raised())))
+                        .when(!selected, |d| d.hot(theme::raised()))
                         .child(self.hero(c.uri.clone(), super::hero::Rank::Row, cover, 82., if c.round { 41. } else { 8. }))
                         .child(label(c.name, 12., FontWeight::SEMIBOLD, theme::text()))
                 } else {
@@ -234,6 +235,7 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .children(super::touch::rides("lib-list"))
             .when(super::room::phone(), |d| d.pb(px(super::room::floor())))
             .children(glider)
             .flex()
@@ -245,6 +247,7 @@ impl Shell {
         let search_focus = self.lib_search.read(cx).focus_handle(cx);
         let focused = search_focus.is_focused(window);
         let open = focused || !query.is_empty();
+        let high = if super::room::phone() { 40. } else { 32. };
         let tools = div()
             .flex()
             .items_center()
@@ -253,8 +256,8 @@ impl Shell {
                 div()
                     .id("lib-search")
                     .when(open, |d| d.flex_1().min_w_0().px(px(10.)).bg(theme::raised()))
-                    .when(!open, |d| d.w(px(32.)).justify_center().hover(|s| s.bg(theme::raised())))
-                    .h(px(32.))
+                    .when(!open, |d| d.w(px(high)).justify_center().hover(|s| s.bg(theme::raised())))
+                    .h(px(high))
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -270,13 +273,13 @@ impl Shell {
             .child(
                 div()
                     .id("lib-sort")
-                    .h(px(32.))
+                    .h(px(high))
                     .px(px(10.))
                     .flex()
                     .items_center()
                     .rounded_full()
                     .cursor_pointer()
-                    .hover(|s| s.bg(theme::raised()))
+                    .hot(theme::raised())
                     .text_size(super::zoom::letters(13.))
                     .text_color(theme::text_2())
                     .child(sort.name())
@@ -288,13 +291,13 @@ impl Shell {
             .child(
                 div()
                     .id("lib-layout")
-                    .size(px(32.))
+                    .size(px(high))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
                     .cursor_pointer()
-                    .hover(|s| s.bg(theme::raised()))
+                    .hot(theme::raised())
                     .child(icon(if grid { "list" } else { "grid" }, 16., theme::text_2()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.model.update(cx, |m, cx| {
@@ -381,6 +384,7 @@ impl Shell {
             .flex_none()
             .gap(px(8.))
             .overflow_x_scroll()
+            .children(super::touch::rides("lib-chips"))
             .children(LibFilter::ALL.into_iter().map(|f| {
                 let on = f == current;
                 div()
@@ -393,7 +397,7 @@ impl Shell {
                     .rounded_full()
                     .cursor_pointer()
                     .bg(if on { theme::accent() } else { theme::haze() })
-                    .when(!on, |d| d.hover(|s| s.bg(theme::track())))
+                    .when(!on, |d| d.hot(theme::track()))
                     .child(label(f.name(), 13., FontWeight::NORMAL, if on { theme::on_accent() } else { theme::text() }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.lib_filter = f;
@@ -432,7 +436,7 @@ impl Shell {
         let line = || div().w(px(28.)).h(px(1.)).my(px(6.)).flex_none().bg(theme::track());
         let home = place("rail-home", "home", "Home", current == Route::Home).on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx)));
         let search = place("rail-search", "search", "Search", matches!(current, Route::Search(_)))
-            .on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.visit_search(window, cx)));
         let library = place("rail-library", "library", "Your Library", false)
             .when(self.lib_open, |d| d.bg(theme::key()).shadow(vec![theme::rim(0.2)]))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_library(cx)));
@@ -447,6 +451,7 @@ impl Shell {
             .items_center()
             .gap(px(4.))
             .overflow_y_scroll()
+            .children(super::touch::rides("lib-rail"))
             .children(lists.into_iter().enumerate().map(|(i, (route, cover, card))| {
                 let on = route == current;
                 let radius = if card.round { 22. } else { 14. };

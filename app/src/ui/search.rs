@@ -7,6 +7,7 @@ use super::pages::{RowKind, page, section};
 use super::shell::Shell;
 use super::zoom::px;
 use super::{icon, label, theme};
+use super::touch::Hot as _;
 use crate::backend::Request;
 use crate::nav::Route;
 use crate::web_api::library::{Card, SearchResults};
@@ -40,6 +41,18 @@ impl Shell {
         }
         window.focus(&self.search.read(cx).focus_handle(cx), cx);
         self.search.update(cx, |s, cx| s.select_all(&super::text_input::SelectAll, window, cx));
+        cx.notify();
+    }
+
+    /// Where a tap opens the page. The keyboard would cover half of it, so it waits for a tap on the field, or for a second one here.
+    pub(super) fn visit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let here = matches!(self.model.read(cx).history.current(), Route::Search(_));
+        let behind = super::room::phone() && std::mem::take(&mut self.lib_open);
+        if !crate::mobile() || here && !behind {
+            self.open_search(window, cx);
+        } else if !here {
+            self.go(Route::Search(String::new()), cx);
+        }
         cx.notify();
     }
 
@@ -116,7 +129,7 @@ impl Shell {
                 .relative()
                 .h(px(40.))
                 .pl(px(18.))
-                .pr(px(8.))
+                .pr(px(if crate::mobile() { 4. } else { 8. }))
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -133,12 +146,12 @@ impl Shell {
                 .child(
                     div()
                         .id(("search-forget", i))
-                        .size(px(24.))
+                        .size(px(if crate::mobile() { 32. } else { 24. }))
                         .flex()
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .hover(|s| s.bg(theme::track()))
+                        .hot(theme::track())
                         .child(icon("close", 12., theme::text_2()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();

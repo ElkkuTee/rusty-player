@@ -28,7 +28,6 @@ pub struct Prefs {
     pub full_screen: bool,
     pub keep_lit: bool,
     pub save_battery: bool,
-    pub mix_sound: bool,
     pub find_music: bool,
     pub client_id: Option<String>,
     pub without_spotify: bool,

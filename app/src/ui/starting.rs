@@ -10,6 +10,8 @@ use crate::start::Order;
 use crate::web_api::library::Track;
 
 const LIST: usize = 100;
+/// Fewer songs than this are skipped one by one.
+const FAR: usize = 3;
 const BEFORE: usize = 20;
 const STARTS_WITHIN: Duration = Duration::from_secs(5);
 const LOOK_AFTER: Duration = Duration::from_millis(1500);
@@ -85,7 +87,19 @@ impl Model {
             accepted: None,
             again: false,
         });
+        self.list = Some(order.clone());
         self.request(Request::PlayIn(order));
+    }
+
+    /// The player on Android needs a moment for each skip. So a song further down starts like one that is tapped in its list.
+    pub(super) fn starts_far(&mut self, index: usize) -> bool {
+        if !crate::mobile() || index < FAR || self.plays_files() || self.jam_live() {
+            return false;
+        }
+        let Some(song) = self.playback.upcoming.get(index).map(|q| q.item.uri.clone()) else { return false };
+        let Some(list) = self.list.clone().filter(|l| l.uris.contains(&song)) else { return false };
+        self.order(list.context, list.uris, song);
+        true
     }
 
     pub(super) fn ask_radio(&mut self, track: String, sign_in: bool) {
@@ -394,6 +408,29 @@ mod tests {
     }
 
     #[gpui::test]
+    fn on_a_phone_a_song_further_down_the_queue_starts_in_its_list(cx: &mut gpui::TestAppContext) {
+        let (model, rx) = model(cx);
+        let next = |n: usize| (1..=n).map(|i| QueueEntry { uid: String::new(), source: String::new(), item: song(&format!("t:{i}"), "") }).collect::<Vec<_>>();
+        model.update(cx, |m, _| {
+            m.order(None, (0..9).map(|i| format!("t:{i}")).collect(), "t:0".into());
+            orders(&rx);
+            m.playback.upcoming = next(8);
+            m.skip_to(5);
+            assert_eq!(commands(&rx), vec![Command::SkipNext; 6], "a computer skips there");
+            crate::PRETEND.set(Some((411., 891.)));
+            m.playback.upcoming = next(8);
+            m.skip_to(1);
+            assert_eq!(commands(&rx), vec![Command::SkipNext; 2]);
+            m.playback.upcoming = next(8);
+            m.skip_to(5);
+            let sent = orders(&rx);
+            assert!(sent.len() == 1 && sent[0].track == "t:6" && sent[0].uris.len() == 9);
+            assert_eq!(m.playback.upcoming.len(), 2);
+            crate::PRETEND.set(None);
+        });
+    }
+
+    #[gpui::test]
     fn the_same_artist_goes_on_after_the_last_song(cx: &mut gpui::TestAppContext) {
         let (model, rx) = model(cx);
         let artist = Entity { uri: "a:1".into(), ..Default::default() };
@@ -442,6 +479,7 @@ mod tests {
             position: Default::default(),
             volume: None,
             options: Default::default(),
+            upcoming: Vec::new(),
         };
         model.update(cx, |m, cx| {
             m.handle(Msg::Remote(Some(phone())), cx);

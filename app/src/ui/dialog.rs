@@ -9,12 +9,15 @@ use super::shell::Shell;
 use super::text_input::TextInput;
 use super::{label, theme};
 use super::zoom::px;
+use super::touch::Hot as _;
 use crate::backend::Request;
 use crate::web_api::library::PlaylistChanges;
 
 const FORGET_WHAT: &str = "This logs you and the player out, and deletes your Client ID, player key, keybinds, equalizer, settings and saved songs from this PC. You can't undo it, and you have to set the app up again.";
+const FORGET_WHAT_PHONE: &str = "This logs you out, and deletes your Client ID, equalizer, settings and saved songs from this phone. You can't undo it, and you have to set the app up again.";
 const REMOVE_WHAT: &str = "They leave this list on Spotify too. If another copy of the same song stays, Spotify counts it as added today.";
 const FORGET_KEEPS: &str = "Your Spotify account, playlists and likes stay as they are. The key itself still exists on Spotify's key page.";
+const FORGET_KEEPS_PHONE: &str = "Your Spotify account, playlists and likes stay as they are.";
 
 pub(super) enum Dialog {
     Edit { uri: String, name: String, description: String },
@@ -46,8 +49,8 @@ pub(super) fn button(id: &'static str, text: &str, primary: bool) -> gpui::State
         .cursor_pointer()
         .text_size(super::zoom::letters(14.))
         .font_weight(FontWeight::BOLD)
-        .when(primary, |d| d.bg(theme::text()).text_color(theme::on_accent()))
-        .when(!primary, |d| d.text_color(theme::text()).hover(|s| s.bg(theme::selected())))
+        .when(primary, |d| d.bg(theme::text()).text_color(theme::on_accent()).touched(theme::on_accent().opacity(0.15)))
+        .when(!primary, |d| d.text_color(theme::text()).hot(theme::selected()))
         .child(text.to_owned())
 }
 
@@ -72,8 +75,11 @@ impl Shell {
     pub(super) fn edit_playlist(&mut self, uri: String, name: String, description: String, window: &mut Window, cx: &mut Context<Self>) {
         self.edit_name.update(cx, |i, cx| i.set_text(&name, cx));
         self.edit_desc.update(cx, |i, cx| i.set_text(&description, cx));
-        let focus = self.edit_name.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
+        // On a phone the keyboard waits for a tap on the field that should change.
+        if !crate::mobile() {
+            let focus = self.edit_name.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
         self.dialog_seq += 1;
         self.dialog = Some(Dialog::Edit { uri, name, description });
         self.menu = None;
@@ -140,6 +146,11 @@ impl Shell {
             .key_context("Dialog")
             .w(px(if matches!(dialog, Dialog::Keys) { 720. } else { 440. }))
             .max_w(super::zoom::px(super::zoom::unpx(window.viewport_size().width) - 24.))
+            .max_h_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.dialog_scroll)
+            .children(super::touch::rides("dialog"))
+            .debug_selector(|| "dialog-card".into())
             .p(px(24.))
             .rounded(px(20.))
             .bg(theme::card())
@@ -166,8 +177,8 @@ impl Shell {
             Dialog::Keys => card.child(label("Keyboard shortcuts", 22., FontWeight::BOLD, theme::text())).child(super::keys::list()),
             Dialog::Forget => card
                 .child(label("Delete everything?", 22., FontWeight::BOLD, theme::text()))
-                .child(label(FORGET_WHAT, 14., FontWeight::NORMAL, theme::soft()))
-                .child(label(FORGET_KEEPS, 14., FontWeight::NORMAL, theme::text_2()))
+                .child(label(if crate::mobile() { FORGET_WHAT_PHONE } else { FORGET_WHAT }, 14., FontWeight::NORMAL, theme::soft()))
+                .child(label(if crate::mobile() { FORGET_KEEPS_PHONE } else { FORGET_KEEPS }, 14., FontWeight::NORMAL, theme::text_2()))
                 .child(
                     div()
                         .flex()
@@ -215,10 +226,14 @@ impl Shell {
             }
         };
         let seq = self.dialog_seq;
+        let room = super::room::now();
+        let (above, below) = (room.covered.0 + 12., room.covered.2.max(room.keys) + 12.);
         let layer = div()
             .id("dialog-dim")
             .absolute()
             .inset_0()
+            .pt(px(above))
+            .pb(px(below))
             .bg(if theme::is_light(&theme::now()) { gpui::rgba(0x141b3366) } else { theme::base().opacity(0.7) })
             .flex()
             .items_center()

@@ -2,6 +2,7 @@ use gpui::{AnyElement, App, Entity, FontWeight, IntoElement, ParentElement, Styl
 
 use super::zoom::px;
 use super::{Model, art, icon, label, theme};
+use super::touch::Hot as _;
 use crate::backend::Request;
 use crate::jam::api::{self, Jam, JamLink, Member, Mode};
 use crate::jam::worker::Action;
@@ -184,7 +185,7 @@ fn round(id: impl Into<gpui::ElementId>, name: &str, size: f32, color: gpui::Rgb
         .justify_center()
         .rounded_full()
         .cursor_pointer()
-        .hover(|s| s.bg(theme::raised()))
+        .hot(theme::raised())
         .child(icon(name, size * 0.5, color))
 }
 
@@ -263,7 +264,7 @@ fn running(model: &Entity<Model>, jam: Jam, cx: &mut App) -> gpui::Div {
         .on_click(act(model, |m| m.jam_people_open = !m.jam_people_open));
 
     let list = open.then(|| {
-        div().id("jam-list").max_h(px(LIST_MAX)).overflow_y_scroll().flex().flex_col().children(faces.iter().enumerate().map(|(i, (member, image))| {
+        div().id("jam-list").max_h(px(LIST_MAX)).overflow_y_scroll().children(super::touch::rides("jam-list")).flex().flex_col().children(faces.iter().enumerate().map(|(i, (member, image))| {
             let host = member.id == jam.owner.id || (i == 0 && member.id.is_empty());
             let kick = (jam.is_host && live && !host && member.id != me).then(|| {
                 let id = member.id.clone();
@@ -309,14 +310,14 @@ fn offered(model: &Entity<Model>, host: Option<String>) -> gpui::Div {
                 .child(
                     div()
                         .id("jam-not-now")
-                        .size(px(24.))
+                        .size(px(if crate::mobile() { 36. } else { 24. }))
                         .flex_none()
                         .flex()
                         .items_center()
                         .justify_center()
                         .rounded_full()
                         .cursor_pointer()
-                        .hover(|s| s.bg(theme::raised()))
+                        .hot(theme::raised())
                         .child(icon("close", 14., theme::text_2()))
                         .on_click(act(model, |m| m.jam_offer = None)),
                 ),
@@ -375,7 +376,7 @@ pub fn bar_pill(model: &Entity<Model>, cx: &App) -> Option<AnyElement> {
             .items_center()
             .rounded_full()
             .cursor_pointer()
-            .hover(|s| s.bg(theme::raised()))
+            .hot(theme::raised())
             .child(label(text, 13., FontWeight::BOLD, theme::accent()))
             .on_click(move |e, _, cx| {
                 model.update(cx, |m, cx| {

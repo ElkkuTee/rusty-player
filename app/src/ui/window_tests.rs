@@ -1,4 +1,4 @@
-use gpui::{AppContext, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{AppContext, Bounds, Modifiers, Pixels, Point, TestAppContext, TouchPhase, VisualTestContext, point, px, size};
 
 use super::SideTab;
 use super::overlay::Overlay;
@@ -295,7 +295,220 @@ fn back_closes_one_thing_at_a_time(cx: &mut TestAppContext) {
     assert!(place(cx, "lib-body").is_none(), "then the library");
     assert_eq!(route(cx), Route::Search(String::new()));
     back(cx);
-    assert_eq!(route(cx), Route::Home, "then the page, also while the search field has the keyboard");
+    assert_eq!(route(cx), Route::Home, "then the page");
+    press("nav-search", cx);
+    assert!(!typing(cx), "opening the page leaves the keyboard closed");
+    press("nav-search", cx);
+    assert!(typing(cx), "a second tap is for typing");
+    cx.simulate_input("moon");
+    redraw(cx);
+    back(cx);
+    assert!(!typing(cx), "Back puts the keyboard away");
+    assert_eq!(route(cx), Route::Search("moon".into()), "and changes nothing else");
+}
+
+fn typing(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| super::text_input::typing(window).is_some())
+}
+
+fn touch(cx: &mut VisualTestContext, phase: TouchPhase, position: Point<Pixels>) {
+    cx.simulate_event(gpui::TouchEvent { id: gpui::TouchId(1), phase, position, predicted_position: None, force: None });
+}
+
+#[gpui::test]
+fn a_finger_presses_what_it_holds_and_nothing_while_it_scrolls(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    crate::PRETEND.set(Some((411., 891.)));
+    let (shell, asked, cx) = open(cx, (Route::Liked, Tab::General), false, false, (411., 891.));
+    let settings = place(cx, "nav-settings").unwrap().center();
+    touch(cx, TouchPhase::Started, settings);
+    assert!(!super::touch::pressing(), "it could still become a scroll");
+    wait(cx, 100);
+    assert!(super::touch::pressing());
+    touch(cx, TouchPhase::Ended, settings);
+    redraw(cx);
+    assert!(!super::touch::pressing(), "nothing stays behind");
+    assert_eq!(shell.read_with(cx, |s, cx| s.model.read(cx).history.current().clone()), Route::Settings);
+
+    shell.update(cx, |s, cx| s.go(Route::Liked, cx));
+    redraw(cx);
+    while asked.try_recv().is_ok() {}
+    let row = place(cx, "songs").unwrap().center();
+    touch(cx, TouchPhase::Started, row);
+    wait(cx, 100);
+    assert!(super::touch::pressing());
+    touch(cx, TouchPhase::Moved, row - point(px(0.), px(60.)));
+    assert!(!super::touch::pressing(), "a scroll presses nothing");
+    touch(cx, TouchPhase::Moved, row - point(px(0.), px(200.)));
+    redraw(cx);
+    touch(cx, TouchPhase::Ended, row - point(px(0.), px(200.)));
+    redraw(cx);
+    assert!(shell.read_with(cx, |s, _| s.list_scroll.logical_scroll_top().item_ix > 0));
+    assert!(!std::iter::from_fn(|| asked.try_recv().ok()).any(|r| matches!(r, Request::PlayIn(_))), "and starts no song");
+}
+
+#[gpui::test]
+fn holding_a_song_opens_its_menu_and_letting_go_keeps_it(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    crate::PRETEND.set(Some((411., 891.)));
+    let (shell, asked, cx) = open(cx, (Route::Liked, Tab::General), false, false, (411., 891.));
+    while asked.try_recv().is_ok() {}
+    let row = place(cx, "songs").unwrap().center();
+    touch(cx, TouchPhase::Started, row);
+    wait(cx, 700);
+    redraw(cx);
+    assert!(shell.read_with(cx, |s, _| s.menu.is_some()));
+    touch(cx, TouchPhase::Ended, row);
+    redraw(cx);
+    assert!(shell.read_with(cx, |s, _| s.menu.is_some()), "it waits for a choice");
+    assert!(!super::touch::pressing());
+    assert!(!std::iter::from_fn(|| asked.try_recv().ok()).any(|r| matches!(r, Request::PlayIn(_))));
+
+    shell.update(cx, |s, _| s.menu = None);
+    redraw(cx);
+    let settings = place(cx, "nav-settings").unwrap().center();
+    touch(cx, TouchPhase::Started, settings);
+    wait(cx, 700);
+    touch(cx, TouchPhase::Ended, settings);
+    redraw(cx);
+    assert_eq!(shell.read_with(cx, |s, cx| s.model.read(cx).history.current().clone()), Route::Settings, "a slow tap where no menu is still counts");
+}
+
+#[gpui::test]
+fn a_song_list_goes_back_to_its_top_until_something_stops_it(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    for room in [(1280., 800.), (411., 891.), (891., 411.)] {
+        crate::PRETEND.set((room.0 != 1280.).then_some(room));
+        let (shell, _, cx) = open(cx, (Route::Liked, Tab::General), false, false, room);
+        let top = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.list_scroll.logical_scroll_top().item_ix);
+        assert!(place(cx, "to-top").is_none(), "nothing to go back to");
+        shell.update(cx, |s, _| s.list_scroll.scroll_to(gpui::ListOffset { item_ix: 90, offset_in_item: px(0.) }));
+        redraw(cx);
+        let (button, songs, player) = (place(cx, "to-top").expect("no button"), place(cx, "songs").unwrap(), place(cx, "player").unwrap());
+        assert!(button.bottom() <= player.top() && button.right() <= songs.right() && button.top() > songs.top(), "{button:?} in {songs:?} over {player:?}");
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        press("to-top", cx);
+        assert!(shell.read_with(cx, |s, _| s.climb.going()));
+        cx.simulate_click(songs.center(), Modifiers::none());
+        redraw(cx);
+        assert!(!shell.read_with(cx, |s, _| s.climb.going()) && top(cx) > 0, "a click stops it on the way");
+        assert_eq!(picked(&shell, cx), "", "and does nothing else");
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        press("to-top", cx);
+        assert_eq!(top(cx), 0);
+        assert!(place(cx, "to-top").is_none(), "it leaves at the top");
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_search_in_a_song_list_stays_on_the_screen_of_a_phone(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    for wide in [320., 384., 411.] {
+        crate::PRETEND.set(Some((wide, 891.)));
+        let (shell, _, cx) = open(cx, (Route::Liked, Tab::General), false, false, (wide, 891.));
+        for from in [0, 40] {
+            shell.update(cx, |s, cx| {
+                s.filter.update(cx, |f, cx| f.set_text("o", cx));
+                s.list_scroll.scroll_to(gpui::ListOffset { item_ix: from, offset_in_item: px(0.) });
+                cx.notify();
+            });
+            redraw(cx);
+            redraw(cx);
+            let (find, songs) = (place(cx, "find").expect("no field"), place(cx, "songs").unwrap());
+            assert!(find.right() <= songs.right() + px(1.) && find.size.width >= px(44.), "{find:?} in {songs:?}, scrolled to {from}");
+            assert_eq!(shell.read_with(cx, |s, _| s.folded), from > 0);
+        }
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn the_keyboard_covers_nothing_that_is_needed(cx: &mut TestAppContext) {
+    const KEYS: f32 = 330.;
+    cx.update(|cx| cx.set_reduce_motion(true));
+    crate::PRETEND.set(Some((411., 891.)));
+    let (shell, _, cx) = open(cx, (Route::Search(String::new()), Tab::General), false, false, (411., 891.));
+    let nav = place(cx, "nav").unwrap();
+    press("nav-search", cx);
+    super::room::KEYS.set(KEYS);
+    redraw(cx);
+    assert_eq!(place(cx, "nav").unwrap().bottom(), nav.bottom() - px(KEYS));
+    assert!(place(cx, "player").unwrap().bottom() < place(cx, "nav").unwrap().top());
+    super::room::KEYS.set(0.);
+    redraw(cx);
+    assert!(!typing(cx), "the field lets go when the keyboard goes away");
+    assert_eq!(place(cx, "nav").unwrap(), nav);
+
+    super::room::KEYS.set(KEYS);
+    cx.update(|window, cx| shell.update(cx, |s, cx| s.edit_playlist("spotify:playlist:1".into(), "Mine".into(), String::new(), window, cx)));
+    redraw(cx);
+    let card = place(cx, "dialog-card").expect("no dialog");
+    assert!(card.top() >= px(0.) && card.bottom() <= px(891. - KEYS), "{card:?}");
+    assert!(!typing(cx), "nobody has tapped a field yet");
+    shell.update(cx, |s, cx| {
+        s.dialog = None;
+        s.model.update(cx, |m, _| at_step(m, Step::ClientId));
+        cx.notify();
+    });
+    super::room::KEYS.set(0.);
+    redraw(cx);
+    let field = shell.read_with(cx, |s, cx| gpui::Focusable::focus_handle(s.inputs.client_id.read(cx), cx));
+    cx.update(|window, cx| window.focus(&field, cx));
+    redraw(cx);
+    super::room::KEYS.set(KEYS);
+    redraw(cx);
+    let go = place(cx, "setup-client-id").expect("no button");
+    assert!(go.bottom() <= px(891. - KEYS) && go.top() > px(0.), "{go:?}");
+    super::room::KEYS.set(0.);
+}
+
+#[gpui::test]
+fn enter_on_a_phone_searches_and_leaves_no_line_break(cx: &mut TestAppContext) {
+    crate::PRETEND.set(Some((411., 891.)));
+    let (shell, asked, cx) = open(cx, (Route::Search(String::new()), Tab::General), false, false, (411., 891.));
+    press("search", cx);
+    let field = shell.read_with(cx, |s, _| s.search.clone());
+    let commit = |cx: &mut VisualTestContext, text: &str| {
+        cx.update(|window, cx| field.update(cx, |f, cx| gpui::EntityInputHandler::replace_text_in_range(f, None, text, window, cx)));
+        cx.run_until_parked();
+    };
+    commit(cx, "moon");
+    while asked.try_recv().is_ok() {}
+    commit(cx, "\n");
+    redraw(cx);
+    assert_eq!(field.read_with(cx, |f, _| f.text().to_owned()), "moon");
+    wait(cx, 1);
+    assert!(std::iter::from_fn(|| asked.try_recv().ok()).any(|r| matches!(r, Request::Search(q) if q == "moon")), "without the wait for more letters");
+    assert!(!typing(cx), "the results are what comes next");
+}
+
+#[gpui::test]
+fn the_buttons_of_the_big_player_stand_below_each_other(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    for room in [(320., 568.), (411., 891.), (891., 411.)] {
+        crate::PRETEND.set(Some(room));
+        for saved in [None, Some(true)] {
+            let (shell, _, cx) = open(cx, (Route::Home, Tab::General), false, true, room);
+            shell.update(cx, |s, cx| s.model.update(cx, |m, cx| {
+                m.playback.saved = saved;
+                cx.notify();
+            }));
+            redraw(cx);
+            let mut middle = |name: &'static str| place(cx, name).map(|b| f32::from(b.center().x));
+            for (above, below) in [("sheet-shuffle", "sheet-like"), ("sheet-prev", "sheet-lyrics"), ("sheet-play", "sheet-bar-queue"), ("sheet-next", "sheet-devices"), ("sheet-repeat", "sleep")] {
+                let (Some(top), Some(low)) = (middle(above), middle(below)) else {
+                    assert!(below == "sheet-like" && saved.is_none(), "no {above} or {below} in {room:?}");
+                    continue;
+                };
+                assert!((top - low).abs() < 0.6, "{above} at {top}, {below} at {low} in {room:?}");
+            }
+            cx.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+        }
+    }
 }
 
 #[gpui::test]
@@ -984,10 +1197,10 @@ fn a_phone_has_settings_of_its_own(cx: &mut TestAppContext) {
         assert!(cx.update(|_, cx| cx.reduce_motion()));
         shell.update(cx, |s, cx| s.open_settings(Tab::Sound, cx));
         redraw(cx);
-        assert!(place(cx, "set-mix").is_some() && place(cx, "set-autoplay").is_some(), "both playback settings are in one place");
+        assert!(place(cx, "set-autoplay").is_some(), "playback settings are with the sound");
         shell.update(cx, |s, cx| s.open_settings(Tab::General, cx));
         redraw(cx);
-        assert!(place(cx, "set-mix").is_none() && place(cx, "set-autoplay").is_none(), "and only there");
+        assert!(place(cx, "set-autoplay").is_none(), "and only there");
         cx.update(|window, _| window.remove_window());
         cx.run_until_parked();
     }
@@ -1139,7 +1352,7 @@ fn a_phone_shows_that_the_music_stopped(cx: &mut TestAppContext) {
     let tell = |cx: &mut VisualTestContext, r| shell.update(cx, |s, cx| s.model.update(cx, |m, cx| m.handle(Msg::Remote(r), cx)));
     let item = shell.read_with(cx, |s, cx| s.model.read(cx).front().cloned());
     let position = Position { position_ms: 30_000., timestamp_ms: super::now_ms(), speed: 1. };
-    let playing = crate::web_api::player::Remote { device: "Galaxy".into(), status: Status::Playing, item, position, volume: None, options: Default::default() };
+    let playing = crate::web_api::player::Remote { device: "Galaxy".into(), status: Status::Playing, item, position, volume: None, options: Default::default(), upcoming: Vec::new() };
     shell.update(cx, |s, cx| s.model.update(cx, |m, _| m.playback.is_active = false));
     tell(cx, Some(playing));
     assert!(heard(cx).0);

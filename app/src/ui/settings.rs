@@ -3,6 +3,7 @@ use gpui::{AnimationExt, AnyElement, Context, FontWeight, IntoElement, ParentEle
 use super::shell::Shell;
 use super::zoom::px;
 use super::{icon, label, theme};
+use super::touch::Hot as _;
 use crate::backend::Msg;
 use crate::look::{MINI_SIZE, MINI_SOLID, MiniStyle, POPUP_SECONDS, Place, PopupStyle};
 use crate::setup::Step;
@@ -17,7 +18,6 @@ const TABS_W: f32 = 204.;
 const TAB_W: f32 = 104.;
 const TAB_NAMED: f32 = 72.;
 const BESIDE: f32 = 760.;
-const SEGMENT_W: f32 = 72.;
 const SEGMENT_H: f32 = 32.;
 const WIDEST: f32 = 780.;
 const STEP: f32 = 5.;
@@ -117,7 +117,7 @@ pub(super) fn chip(id: impl Into<gpui::ElementId>, name: SharedString, on: bool)
         .rounded(px(19.))
         .cursor_pointer()
         .bg(if on { theme::accent() } else { theme::key() })
-        .when(!on, |d| d.hover(|s| s.bg(theme::track())))
+        .when(!on, |d| d.hot(theme::track()))
         .child(label(name, 14., FontWeight::SEMIBOLD, if on { theme::on_accent() } else { theme::text() }))
 }
 
@@ -161,18 +161,20 @@ impl Shell {
 
     pub(super) fn pick_row<T: Copy + 'static>(&mut self, id: &'static str, text: &'static str, options: Vec<(SharedString, bool, T)>, edit: fn(&mut Prefs, T), cx: &mut Context<Self>) -> AnyElement {
         let at = options.iter().position(|(_, on, _)| *on).unwrap_or(0);
+        // The name keeps its place on one line.
+        let wide = if super::room::phone() { 58. } else { 72. };
         let glider = div()
             .absolute()
             .top(px(3.))
-            .w(px(SEGMENT_W))
+            .w(px(wide))
             .h(px(SEGMENT_H))
             .rounded(px(SEGMENT_H / 2.))
             .bg(theme::accent())
-            .with_spring((id, options.len()), SpringAnimation::new(GLIDE).to(px(3. + SEGMENT_W * at as f32)), |el, x| el.left(x));
+            .with_spring((id, options.len()), SpringAnimation::new(GLIDE).to(px(3. + wide * at as f32)), |el, x| el.left(x));
         let segments = options.into_iter().enumerate().map(|(i, (name, on, value))| {
             div()
                 .id((id, i))
-                .w(px(SEGMENT_W))
+                .w(px(wide))
                 .h(px(SEGMENT_H))
                 .flex()
                 .items_center()
@@ -296,9 +298,9 @@ impl Shell {
                 .rounded(px(TAB_H / 2.))
                 .cursor_pointer()
                 .when(across, |d| d.w(px(wide)).justify_center())
+                .when(tab != open, |d| d.hot(theme::line()))
                 .when(!named, |d| d.tooltip(super::tip(name)).child(icon(picture, 18., ink)))
                 .when(!across, |d| d.px(px(16.)).gap(px(12.)).child(icon(picture, 18., ink)))
-                .when(tab != open, |d| d.hover(|s| s.bg(theme::line())))
                 .when(named, |d| d.child(label(name, if across { 13. } else { 15. }, FontWeight::SEMIBOLD, ink)))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_settings(tab, cx)))
         });
@@ -348,9 +350,7 @@ impl Shell {
                 vec![self.keybinds_section(cx), group("Inside the app", [row("Shortcuts that work while this window is open").child(show).into_any_element()])]
             }
             Tab::Sound => {
-                let mix = crate::mobile().then(|| self.switch_row("set-mix", "Play with other apps", p.mix_sound, |p| p.mix_sound = !p.mix_sound, cx));
-                let playback: Vec<AnyElement> = similar.into_iter().chain(mix).collect();
-                [self.equalizer_section(window, cx)].into_iter().chain((!playback.is_empty()).then(|| group("Playback", playback))).collect()
+                [self.equalizer_section(window, cx)].into_iter().chain(similar.map(|on| group("Playback", [on]))).collect()
             }
             Tab::Connection if self.model.read(cx).door() == super::setup::Door::App && self.model.read(cx).open_step().is_some() => {
                 let go = super::setup::button("set-spotify", "Sign in", true).self_center().on_click(cx.listener(|this, _, _, cx| {
@@ -363,13 +363,16 @@ impl Shell {
                 vec![group("Spotify connection", [row("Spotify").child(go).into_any_element()])]
             }
             Tab::Connection => {
-                let rows = [self.player_row(cx), self.connection_row(Step::ClientId, "Client ID", "Change", cx), self.connection_row(Step::Key, "Player key", "Change", cx)];
+                // The player on a phone signs in with the account, so there is no key.
+                let key = (!crate::mobile()).then(|| self.connection_row(Step::Key, "Player key", "Change", cx));
+                let rows = [self.player_row(cx), self.connection_row(Step::ClientId, "Client ID", "Change", cx)].into_iter().chain(key);
                 let delete = super::dialog::button("set-forget", "Delete everything", true)
                     .flex_none()
                     .bg(theme::danger())
                     .text_color(theme::bright())
                     .on_click(cx.listener(|this, _, _, cx| this.ask_forget(cx)));
-                let what = label("Logs you and the player out, and removes your Client ID, player key and settings from this PC.", 13., FontWeight::NORMAL, theme::text_2());
+                let what = if crate::mobile() { "Logs you out, and removes your Client ID and settings from this phone." } else { "Logs you and the player out, and removes your Client ID, player key and settings from this PC." };
+                let what = label(what, 13., FontWeight::NORMAL, theme::text_2());
                 let start_over = div()
                     .flex()
                     .items_center()

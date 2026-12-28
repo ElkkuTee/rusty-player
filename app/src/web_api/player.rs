@@ -5,7 +5,7 @@ use serde::Deserialize;
 use super::WebApi;
 use super::library::DEVICE_NAME;
 use crate::player::{
-    Command, Cover, Decorations, Entity, EntityPlayback, Identity, Options, Position, Related, Repeat, Status, VisualIdentity,
+    Command, Cover, Decorations, Entity, EntityPlayback, Identity, Options, Position, QueueEntry, Related, Repeat, Status, VisualIdentity,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -24,6 +24,8 @@ pub struct Remote {
     pub position: Position,
     pub volume: Option<u8>,
     pub options: Options,
+    /// Only known of the player on this phone.
+    pub upcoming: Vec<QueueEntry>,
 }
 
 #[derive(Deserialize)]
@@ -57,10 +59,19 @@ struct RRef {
     images: Vec<RImage>,
 }
 
+/// The song that was asked for, when Spotify plays another release of it in this country.
+#[derive(Deserialize)]
+struct RLinked {
+    #[serde(default)]
+    uri: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct RItem {
     #[serde(default)]
     uri: String,
+    #[serde(default)]
+    linked_from: Option<RLinked>,
     #[serde(default)]
     name: String,
     #[serde(default)]
@@ -93,6 +104,9 @@ struct RState {
     /// Only the web player says this: nothing comes after the song.
     #[serde(default)]
     last: bool,
+    /// Only the web player says this too: the next song or two.
+    #[serde(default)]
+    next: Vec<RItem>,
 }
 
 fn named(uri: &str, name: &str) -> Entity {
@@ -111,7 +125,7 @@ fn entity(i: RItem) -> Entity {
     let cover = |size: &str, img: Option<&&RImage>| img.map(|x| Cover { url: x.url.clone(), size: size.into() });
     let covers = [cover("small", by_size.first()), cover("large", by_size.last())].into_iter().flatten().collect();
     Entity {
-        uri: i.uri,
+        uri: i.linked_from.and_then(|l| l.uri).unwrap_or(i.uri),
         entity_type: "track".into(),
         decorations: Decorations {
             identity: Some(Identity { name: i.name }),
@@ -121,6 +135,10 @@ fn entity(i: RItem) -> Entity {
             playback: Some(EntityPlayback { duration_ms: i.duration_ms }),
         },
     }
+}
+
+fn entries(items: Vec<RItem>) -> Vec<QueueEntry> {
+    items.into_iter().filter(|i| !i.uri.is_empty()).map(|i| QueueEntry { uid: String::new(), source: String::new(), item: entity(i) }).collect()
 }
 
 fn remote(s: RState) -> Remote {
@@ -136,6 +154,7 @@ fn remote(s: RState) -> Remote {
         position: Position { position_ms: s.progress_ms.unwrap_or(0.0), timestamp_ms: s.timestamp, speed: 1.0 },
         volume: s.device.volume_percent,
         options: Options { shuffle: s.shuffle_state, repeat },
+        upcoming: entries(s.next),
     }
 }
 
@@ -194,6 +213,18 @@ impl WebApi {
         Ok((s.device.name != DEVICE_NAME).then(|| remote(s)))
     }
 
+    /// The songs that come next, as far as Spotify tells.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub async fn up_next(&self) -> Result<Vec<QueueEntry>> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(default)]
+            queue: Vec<RItem>,
+        }
+        let r: R = self.get("/me/player/queue", &[]).await?;
+        Ok(entries(r.queue))
+    }
+
     pub async fn remote_command(&self, cmd: &Command) -> Result<()> {
         let on = |b: bool| if b { "true" } else { "false" };
         let (method, path, query): (Method, &str, Vec<(&str, String)>) = match cmd {
@@ -228,9 +259,9 @@ mod tests {
         let said = |paused: bool, last: bool| {
             format!(
                 r#"{{"device":{{"name":"Rusty Player phone"}},"is_playing":{},"progress_ms":1500,"timestamp":1,"shuffle_state":true,"repeat_state":"context",
-                    "item":{{"uri":"spotify:track:t","name":"T","duration_ms":200000,"artists":[{{"name":"A","uri":"spotify:artist:a"}}],
+                    "item":{{"uri":"spotify:track:t","linked_from":{{"uri":null,"id":null}},"name":"T","duration_ms":200000,"artists":[{{"name":"A","uri":"spotify:artist:a"}}],
                       "album":{{"uri":"spotify:album:b","name":"B","images":[{{"url":"mid","height":300,"width":300}},{{"url":"small","height":64,"width":64}},{{"url":"big","height":640,"width":640}}]}}}},
-                    "last":{last}}}"#,
+                    "next":[{{"uri":"spotify:track:other","linked_from":{{"uri":"spotify:track:n"}},"name":"N","artists":[{{"name":"C"}}]}}],"last":{last}}}"#,
                 !paused
             )
         };
@@ -239,6 +270,7 @@ mod tests {
         assert_eq!((r.status, last, r.position.position_ms), (Status::Playing, false, 1500.));
         assert_eq!((item.name(), item.artists().as_str(), item.album(), item.cover("large"), item.duration_ms()), ("T", "A", "B", Some("big"), 200_000.));
         assert!(r.options.shuffle && r.options.repeat == Repeat::Context);
+        assert!(r.upcoming.len() == 1 && r.upcoming[0].item.uri == "spotify:track:n" && r.upcoming[0].item.name() == "N" && r.upcoming[0].item.artists() == "C");
         let (r, last) = from_web_player(&said(true, true)).unwrap();
         assert!(r.status == Status::Paused && last);
         assert!(from_web_player("null").is_none(), "another device plays");
