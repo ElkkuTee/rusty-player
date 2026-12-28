@@ -137,7 +137,7 @@ impl PlayerBar {
                     .child(label(item.artists(), 13., FontWeight::NORMAL, theme::text_2()).truncate()),
             )
             .child(self.play(cx).on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()))
-            .child(Self::next(cx).size(px(40.)))
+            .child(Self::next(cx).debug_selector(|| "mini-next".into()).size(px(40.)).on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()))
             .child(line)
             .into_any_element()
     }

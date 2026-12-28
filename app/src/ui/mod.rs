@@ -184,6 +184,10 @@ pub struct Model {
     jam_then_add: Option<String>,
     radio_for: Option<starting::Radio>,
     starting: Option<starting::Starting>,
+    /// Spotify did not answer on this phone, and the person has to hear about it.
+    asleep: Option<Option<crate::start::Order>>,
+    /// What plays when the person comes back from opening Spotify.
+    after_spotify: Option<Option<crate::start::Order>>,
     skipping: Option<starting::Skipping>,
     orders: u64,
     members: HashMap<String, (String, HashSet<String>)>,
@@ -268,6 +272,8 @@ impl Model {
             jam_then_add: None,
             radio_for: None,
             starting: None,
+            asleep: None,
+            after_spotify: None,
             skipping: None,
             orders: 0,
             members: HashMap::new(),
@@ -447,6 +453,12 @@ impl Model {
             }
             self.sync_queue();
         } else if was {
+            if crate::mobile() {
+                // Spotify is gone, and the music with it.
+                let position_ms = self.heard().1;
+                self.playback.position = Position { position_ms, timestamp_ms: now_ms(), ..self.playback.position };
+                self.playback.status = crate::player::Status::Paused;
+            }
             self.send([Command::GetState]);
         }
         self.remote = r;
@@ -1040,6 +1052,8 @@ impl Model {
             Msg::Radio(track, playlist) => self.radio_arrived(track, playlist),
             Msg::Search(q, r) => self.search = Some((q, r)),
             Msg::Notice(text) => self.show_notice(text, cx),
+            Msg::SpotifyAsleep(order) => self.spotify_asleep(order),
+            Msg::SpotifyFound(found) => self.spotify_found(found),
             msg @ (Msg::UpdateChecked(_) | Msg::UpdateProgress(_) | Msg::UpdateInstalled(_)) => self.update_message(msg, cx),
             msg @ (Msg::Met(_) | Msg::InstallProgress(_) | Msg::PlayerInstalled(_) | Msg::KeySaved(_) | Msg::Forgotten(_)) => {
                 match &msg {
@@ -1075,6 +1089,11 @@ impl Model {
 #[cfg(not(target_os = "android"))]
 pub fn open_page(url: &str, cx: &mut gpui::App) {
     cx.open_url(url);
+}
+
+fn open_spotify() {
+    #[cfg(target_os = "android")]
+    crate::android::open_spotify();
 }
 
 /// Gpui can't open the browser on Android.

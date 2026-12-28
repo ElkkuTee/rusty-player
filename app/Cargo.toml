@@ -1,6 +1,6 @@
 [package]
 name = "rusty-player"
-version = "2.0.0"
+version = "2.0.1"
 description = "A small desktop client for Spotify"
 license = "MIT"
 edition = "2024"

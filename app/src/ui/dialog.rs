@@ -12,6 +12,7 @@ use super::zoom::px;
 use crate::backend::Request;
 use crate::web_api::library::PlaylistChanges;
 
+const ASLEEP: &str = "Open Spotify and come back here. Your music starts by itself then.";
 const FORGET_WHAT: &str = "This logs you and the player out, and deletes your Client ID, player key, keybinds, equalizer, settings and saved songs from this PC. You can't undo it, and you have to set the app up again.";
 const REMOVE_WHAT: &str = "They leave this list on Spotify too. If another copy of the same song stays, Spotify counts it as added today.";
 const FORGET_KEEPS: &str = "Your Spotify account, playlists and likes stay as they are. The key itself still exists on Spotify's key page.";
@@ -22,6 +23,8 @@ pub(super) enum Dialog {
     Remove { count: usize },
     Keys,
     Forget,
+    /// With what should have played.
+    Spotify(Option<crate::start::Order>),
 }
 
 pub(super) fn changes(old_name: &str, old_desc: &str, name: &str, desc: &str) -> Option<PlaylistChanges> {
@@ -101,6 +104,19 @@ impl Shell {
         cx.notify();
     }
 
+    pub(super) fn ask_for_spotify(&mut self, order: Option<crate::start::Order>, cx: &mut Context<Self>) {
+        self.dialog_seq += 1;
+        self.dialog = Some(Dialog::Spotify(order));
+        cx.notify();
+    }
+
+    fn open_spotify(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::Spotify(order)) = self.dialog.take() else { return };
+        self.model.update(cx, |m, _| m.after_spotify = Some(order));
+        super::open_spotify();
+        cx.notify();
+    }
+
     pub(super) fn toggle_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog = match self.dialog.take() {
             Some(Dialog::Keys) => None,
@@ -164,6 +180,17 @@ impl Shell {
                         .child(button("d-save", "Save", true).on_click(cx.listener(|this, _, _, cx| this.save_dialog(cx)))),
                 ),
             Dialog::Keys => card.child(label("Keyboard shortcuts", 22., FontWeight::BOLD, theme::text())).child(super::keys::list()),
+            Dialog::Spotify(_) => card
+                .child(label("Spotify is closed", 22., FontWeight::BOLD, theme::text()))
+                .child(label(ASLEEP, 14., FontWeight::NORMAL, theme::text_2()))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(button("d-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx))))
+                        .child(button("d-spotify", "Open Spotify", true).debug_selector(|| "d-spotify".into()).on_click(cx.listener(|this, _, _, cx| this.open_spotify(cx)))),
+                ),
             Dialog::Forget => card
                 .child(label("Delete everything?", 22., FontWeight::BOLD, theme::text()))
                 .child(label(FORGET_WHAT, 14., FontWeight::NORMAL, theme::soft()))

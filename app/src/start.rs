@@ -8,15 +8,14 @@ use crate::player::Command;
 use crate::player::soloist::Control;
 use crate::web_api::{ApiError, NotListed, WebApi};
 
-/// The Spotify app on a phone may have to start first.
-const WAITS: [Duration; 3] = if crate::MOBILE {
-    [Duration::from_millis(1500), Duration::from_millis(2500), Duration::from_millis(4000)]
-} else {
-    [Duration::from_millis(300), Duration::from_millis(900), Duration::from_millis(2000)]
-};
-const GIVE_UP: Duration = Duration::from_secs(12);
+const fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
 
-pub const WAKE_SPOTIFY: &str = "Open the Spotify app on this phone once, then try again";
+/// The Spotify app on a phone may have to start first, which takes a few seconds.
+pub const PHONE_WAITS: [Duration; 9] = [ms(500), ms(500), ms(600), ms(700), ms(800), ms(1000), ms(1500), ms(2000), ms(2500)];
+const WAITS: &[Duration] = if crate::MOBILE { &PHONE_WAITS } else { &[ms(300), ms(900), ms(2000)] };
+const GIVE_UP: Duration = Duration::from_secs(12);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Order {
@@ -180,12 +179,15 @@ pub async fn run(door: impl Door, orders: async_channel::Receiver<Order>, player
                 let _ = out.send(Msg::Started(order.id)).await;
             }
             Ended::Failed(_) if !orders.is_empty() => {}
+            Ended::Failed(No::Device) if crate::MOBILE && order.here => {
+                let _ = out.send(Msg::SpotifyAsleep(Some(order))).await;
+            }
             Ended::Failed(no) => {
                 let mut text = None;
                 if !order.here {
                     text = Some(format!("The other device did not start it: {}", no.why()));
                 } else if crate::MOBILE {
-                    text = Some(if no == No::Device { WAKE_SPOTIFY.into() } else { format!("The song did not start: {}", no.why()) });
+                    text = Some(format!("The song did not start: {}", no.why()));
                 } else {
                     if let Some(uri) = order.alone() {
                         let _ = player.send(Control::Send(Command::Play { uri: Some(uri) })).await;

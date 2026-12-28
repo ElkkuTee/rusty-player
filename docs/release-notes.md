@@ -5,14 +5,15 @@
 
 If you already have the app, it updates itself.
 
-## What's new in 2.0.0
+## What's new in 2.0.1
 
-* The app works on Android now, on phones and tablets.
-* You can play your own music files, and they work offline too.
-* You can use the app without signing in to Spotify.
-* The setup is shorter and starts with signing in.
-* You can set your own time for the sleep timer.
-* The phone app can find the music on your phone by itself. You can turn that on in **Settings > General**.
+This one is mostly for Android.
+
+* Spotify songs play even if you closed the Spotify app.
+* If Spotify doesn't answer, the app has a button that opens it, and your song starts when you come back.
+* The setup checks that Spotify is connected.
+* The skip button on the small player doesn't open the big one anymore.
+* The app notices when the music stops with Spotify.
 
 ## Good to know
 

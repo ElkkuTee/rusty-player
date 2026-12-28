@@ -111,6 +111,23 @@ impl Model {
         }
     }
 
+    pub(super) fn spotify_asleep(&mut self, order: Option<Order>) {
+        if order.as_ref().is_some_and(|o| o.id != self.orders) {
+            return;
+        }
+        self.starting = None;
+        self.asleep = Some(order);
+    }
+
+    /// The person opened Spotify and came back, so what they wanted plays now.
+    pub(super) fn back_from_spotify(&mut self) {
+        match self.after_spotify.take() {
+            Some(Some(order)) => self.order(order.context, order.uris, order.track),
+            Some(None) => self.request(Request::Remote(Command::Play { uri: None })),
+            None => {}
+        }
+    }
+
     /// Spotify may give a song another address, so its name counts too.
     pub(super) fn see_start(&mut self) {
         let Some(s) = &self.starting else { return };

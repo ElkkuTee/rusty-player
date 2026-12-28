@@ -664,13 +664,13 @@ fn own_device(devices: Vec<RDevice>) -> Option<String> {
 
 /// On Android the normal Spotify app on the same phone plays. It goes by the phone's name, or is the only phone there is.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn this_phone(devices: Vec<RDevice>, names: &[String]) -> Option<String> {
+fn this_phone(devices: Vec<RDevice>, names: &[String]) -> Option<RDevice> {
     let mut phones: Vec<_> = devices.into_iter().filter(|d| d.id.is_some() && matches!(d.kind.as_str(), "Smartphone" | "Tablet")).collect();
     if phones.len() > 1 {
         let named = phones.iter().any(|d| names.contains(&d.name));
         phones.retain(|d| if named { names.contains(&d.name) } else { d.is_active });
     }
-    phones.pop()?.id
+    phones.pop()
 }
 
 pub const DEVICE_NAME: &str = "Rusty Player";
@@ -919,12 +919,21 @@ impl WebApi {
         }
         let d: RDevices = self.get("/me/player/devices", &[]).await?;
         #[cfg(target_os = "android")]
-        let own = this_phone(d.devices, crate::android::names());
+        let own = this_phone(d.devices, &crate::android::names()).and_then(|phone| {
+            crate::android::is_called(phone.name);
+            phone.id
+        });
         #[cfg(not(target_os = "android"))]
         let own = own_device(d.devices);
         let id = own.ok_or(super::NotListed)?;
         *self.device.lock().expect("device lock") = Some(id.clone());
         Ok(id)
+    }
+
+    /// Whether the Spotify app on this phone is there for the account that is signed in.
+    pub async fn sees_this_phone(&self) -> bool {
+        *self.device.lock().expect("device lock") = None;
+        self.device().await.is_ok()
     }
 
     pub async fn wake_here(&self) -> Result<()> {
@@ -1025,8 +1034,9 @@ mod tests {
         let device = |id: &str, name: &str, kind: &str, is_active| RDevice { id: Some(id.into()), name: name.into(), kind: kind.into(), is_active };
         let names = ["Mine".to_owned()];
         let pc = || device("pc", "Mine", "Computer", true);
-        assert_eq!(this_phone(vec![pc()], &names), None, "Spotify has to be woken up first");
-        assert_eq!(this_phone(vec![pc(), device("a", "Galaxy", "Smartphone", false)], &names).as_deref(), Some("a"));
+        assert!(this_phone(vec![pc()], &names).is_none(), "Spotify has to be woken up first");
+        assert_eq!(this_phone(vec![pc(), device("a", "Galaxy", "Smartphone", false)], &names).map(|d| d.name).as_deref(), Some("Galaxy"));
+        let this_phone = |devices, names: &[String]| this_phone(devices, names).and_then(|d| d.id);
         let two = |active| vec![device("a", "Old", "Smartphone", active), device("b", "Mine", "Smartphone", false)];
         assert_eq!(this_phone(two(true), &names).as_deref(), Some("b"));
         assert_eq!(this_phone(two(true), &[]).as_deref(), Some("a"));

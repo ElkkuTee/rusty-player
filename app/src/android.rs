@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::fs::File;
 use std::os::fd::AsRawFd as _;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context as _, Result};
 use gpui_mobile::android::jni;
@@ -297,23 +297,37 @@ pub fn wake_spotify() -> bool {
     awake.inspect_err(|e| log::warn!("waking Spotify: {e}")).unwrap_or(true)
 }
 
+/// Puts Spotify on the screen, or its page in the store.
+pub fn open_spotify() {
+    use ::jni::objects::JValue;
+    let _ = tell_java!(SPOTIFY, "open", "(Landroid/app/Activity;)V", |env| [JValue::Object(&jni::activity(env)?)]);
+}
+
+/// What Spotify called this phone when its own names did not fit.
+static CALLED: Mutex<Option<String>> = Mutex::new(None);
+
 /// What Spotify may call this phone.
-pub fn names() -> &'static [String] {
-    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
-    NAMES.get_or_init(|| {
+pub fn names() -> Vec<String> {
+    static OWN: OnceLock<Vec<String>> = OnceLock::new();
+    let own = OWN.get_or_init(|| {
         use ::jni::objects::JValue;
-        let name = jni::with_env(|env| {
+        let names = jni::with_env(|env| {
             let class = jni::find_app_class(env, SPOTIFY)?;
             let context = jni::activity(env)?;
-            let name = env
-                .call_static_method(&class, ::jni::jni_str!("name"), ::jni::jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"), &[JValue::Object(&context)])
+            let names = env
+                .call_static_method(&class, ::jni::jni_str!("names"), ::jni::jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"), &[JValue::Object(&context)])
                 .and_then(|v| v.l())
                 .map_err(|e| {
                     env.exception_clear();
                     e.to_string()
                 })?;
-            Ok(jni::get_string(env, &name))
+            Ok(jni::get_string(env, &names))
         });
-        name.ok().filter(|n| !n.is_empty()).into_iter().collect()
-    })
+        names.unwrap_or_default().lines().filter(|n| !n.is_empty()).map(str::to_owned).collect()
+    });
+    own.iter().cloned().chain(CALLED.lock().unwrap().clone()).collect()
+}
+
+pub fn is_called(name: String) {
+    *CALLED.lock().unwrap() = Some(name);
 }
