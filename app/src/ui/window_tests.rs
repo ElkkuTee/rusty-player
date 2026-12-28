@@ -929,6 +929,24 @@ fn the_sleep_timer_takes_a_time_of_your_own(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_phone_can_paste_its_client_id(cx: &mut TestAppContext) {
+    const ID: &str = "0123456789abcdef0123456789abcdef";
+    crate::PRETEND.set(Some((411., 891.)));
+    let (shell, _, cx) = open(cx, (Route::Home, Tab::General), false, false, (411., 891.));
+    shell.update(cx, |s, cx| {
+        s.model.update(cx, |m, cx| {
+            at_step(m, Step::ClientId);
+            cx.notify();
+        })
+    });
+    redraw(cx);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(format!(" {ID}\n")));
+    press("setup-paste", cx);
+    press("setup-client-id", cx);
+    assert_eq!(shell.read_with(cx, |s, cx| s.model.read(cx).prefs.client_id.clone()).as_deref(), Some(ID));
+}
+
+#[gpui::test]
 fn a_phone_looks_for_its_music_again_when_the_person_comes_back(cx: &mut TestAppContext) {
     crate::PRETEND.set(Some((411., 891.)));
     let (shell, asked, cx) = open(cx, (Route::Home, Tab::General), false, false, (411., 891.));

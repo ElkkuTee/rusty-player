@@ -451,7 +451,7 @@ impl Shell {
                     .hover(|s| s.bg(theme::selected()))
                     .child(super::icon("external", 16., theme::text_2()))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        cx.open_url("https://www.spotify.com/account/overview/");
+                        super::open_page("https://www.spotify.com/account/overview/", cx);
                         this.profile.open = false;
                         cx.notify();
                     })),

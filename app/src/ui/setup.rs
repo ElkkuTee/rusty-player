@@ -395,7 +395,7 @@ fn error(text: impl Into<SharedString>) -> gpui::Div {
 }
 
 fn link(id: &'static str, text: &'static str, url: &'static str) -> Stateful<gpui::Div> {
-    div().id(id).cursor_pointer().child(hint(text).underline()).on_click(move |_, _, cx| cx.open_url(url))
+    div().id(id).cursor_pointer().child(hint(text).underline()).on_click(move |_, _, cx| super::open_page(url, cx))
 }
 
 fn title(step: Step) -> &'static str {
@@ -490,8 +490,15 @@ impl Shell {
 
     fn id_field(&self, cx: &mut Context<Self>) -> gpui::Div {
         let wrong = self.model.read(cx).setup.id_error;
-        let go = button("setup-client-id", "Continue", true).on_click(cx.listener(|this, _, _, cx| this.submit_client_id(cx)));
-        div().flex().flex_col().gap(px(8.)).child(field(&self.inputs.client_id, ID_FIELD_W, go)).when(wrong, |d| d.child(error(BAD_ID)))
+        let go = button("setup-client-id", "Continue", true).debug_selector(|| "setup-client-id".into()).on_click(cx.listener(|this, _, _, cx| this.submit_client_id(cx)));
+        // A phone has no quick way to paste into a box.
+        let paste = crate::mobile().then(|| {
+            button("setup-paste", "Paste", false).debug_selector(|| "setup-paste".into()).on_click(cx.listener(|this, _, _, cx| {
+                let copied = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+                this.inputs.client_id.update(cx, |i, cx| i.set_text(copied.trim(), cx));
+            }))
+        });
+        div().flex().flex_col().gap(px(8.)).child(field(&self.inputs.client_id, ID_FIELD_W, go).children(paste)).when(wrong, |d| d.child(error(BAD_ID)))
     }
 
     fn key_field(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -523,7 +530,7 @@ impl Shell {
 
     fn step_body(&mut self, step: Step, room: f32, cx: &mut Context<Self>) -> gpui::Div {
         let body = div().flex().flex_col().gap(px(14.));
-        let dashboard = button("setup-dashboard", "Open Spotify dashboard", step == Step::Create).on_click(|_, _, cx| cx.open_url(setup::DASHBOARD_URL));
+        let dashboard = button("setup-dashboard", "Open Spotify dashboard", step == Step::Create).on_click(|_, _, cx| super::open_page(setup::DASHBOARD_URL, cx));
         match step {
             Step::Account => {
                 let state = &self.model.read(cx).setup;
@@ -596,7 +603,7 @@ impl Shell {
             Step::Key => ("Open key page", setup::KEY_URL, self.key_field(cx)),
             _ => ("Open Spotify dashboard", setup::DASHBOARD_URL, self.id_field(cx)),
         };
-        div().flex().flex_col().gap(px(12.)).child(button("setup-page", page, false).on_click(move |_, _, cx| cx.open_url(url))).child(input)
+        div().flex().flex_col().gap(px(12.)).child(button("setup-page", page, false).on_click(move |_, _, cx| super::open_page(url, cx))).child(input)
     }
 
     pub(super) fn setup_page(&mut self, open: Step, cx: &mut Context<Self>) -> AnyElement {

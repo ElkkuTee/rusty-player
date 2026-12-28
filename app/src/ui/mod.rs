@@ -1072,6 +1072,19 @@ impl Model {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+pub fn open_page(url: &str, cx: &mut gpui::App) {
+    cx.open_url(url);
+}
+
+/// Gpui can't open the browser on Android.
+#[cfg(target_os = "android")]
+pub fn open_page(url: &str, _cx: &mut gpui::App) {
+    if let Err(e) = crate::android::open_browser(url) {
+        log::warn!("{e}");
+    }
+}
+
 pub fn icon(name: &str, size: f32, color: Rgba) -> impl IntoElement {
     svg().path(format!("icons/{name}.svg")).size(px(size)).flex_none().text_color(color)
 }
