@@ -355,6 +355,7 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
             Request::Meet => {
                 let (http, out, unsure) = (http.clone(), out.clone(), unsure.clone());
                 tokio::spawn(async move {
+                    let _awake = crate::web_api::auth::stay_awake();
                     let met = meet(&http, &unsure).await;
                     if !met.as_ref().is_err_and(|e| e == crate::web_api::auth::SIGN_IN_RESTARTED) {
                         let _ = out.send(Msg::Met(met)).await;
@@ -376,6 +377,7 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
             Request::SignIn => {
                 let (api, http, out, ctl) = (api.clone(), http.clone(), out.clone(), ctl_tx.clone());
                 tokio::spawn(async move {
+                    let _awake = crate::web_api::auth::stay_awake();
                     if sign_in(&api, &http, &out).await {
                         let _ = ctl.send(Control::SignIn).await;
                     }

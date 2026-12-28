@@ -10,8 +10,9 @@ use gpui_mobile::android::jni;
 static FILES: OnceLock<PathBuf> = OnceLock::new();
 const PLAYBACK: &str = "io.github.elkkutee.rustyplayer.Playback";
 const PHONE: &str = "io.github.elkkutee.rustyplayer.Phone";
+const SIGN_IN: &str = "io.github.elkkutee.rustyplayer.SignIn";
 
-/// Calls something small in Phone.java or Playback.java. A failure is only worth a line in the log.
+/// Calls something small in one of the app's own Java classes. A failure is only worth a line in the log.
 macro_rules! tell_java {
     ($class:expr, $name:literal, $sig:literal, |$env:ident| $args:expr) => {
         tell_java!($class, $name, $sig, |$env| $args, |_v| Ok(()))
@@ -45,6 +46,7 @@ fn android_main(app: android_activity::AndroidApp) {
     };
     let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::start(gpui::Application::with_platform(platform.into_rc()))));
     let _ = tell_java!(PLAYBACK, "quit", "()V", |_env| []);
+    let _ = tell_java!(SIGN_IN, "quit", "()V", |_env| []);
     // Neither gpui nor its platform can start twice in one process, but Android would reuse it for the next opening.
     if ended.is_err() {
         std::process::abort();
@@ -91,6 +93,27 @@ pub fn files_dir() -> Option<PathBuf> {
 pub fn open_browser(url: &str) -> Result<()> {
     gpui_mobile::packages::url_launcher::launch_url(url).ok().context("could not open the browser")?;
     Ok(())
+}
+
+/// While one of these exists, Android leaves the app awake and online behind the browser.
+pub struct Awake(());
+
+pub fn stay_awake() -> Awake {
+    use ::jni::objects::JValue;
+    let _ = tell_java!(SIGN_IN, "start", "(Landroid/content/Context;)V", |env| [JValue::Object(&jni::activity(env)?)]);
+    Awake(())
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        let _ = tell_java!(SIGN_IN, "done", "()V", |_env| []);
+    }
+}
+
+/// An address that opens this app from the browser. Android names a process after its app.
+pub fn own_address() -> Option<String> {
+    let name = std::fs::read_to_string("/proc/self/cmdline").ok()?;
+    Some(format!("{}://open", name.split('\0').next()?))
 }
 
 /// Back with nothing left to close: the app steps aside and the music goes on.

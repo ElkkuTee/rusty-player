@@ -68,6 +68,7 @@ impl Worker {
             if first {
                 let _ = self.out.send(Msg::JamSignIn).await;
             }
+            let _awake = first.then(crate::web_api::auth::stay_awake);
             let session = auth::session(interactive).await?;
             if first {
                 let _ = self.player.send(Control::SignIn).await;

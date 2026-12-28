@@ -6,4 +6,6 @@
     <string name="pause">Pause</string>
     <string name="next">Next</string>
     <string name="previous">Previous</string>
+    <string name="sign_in">Sign-in</string>
+    <string name="signing_in">Signing in to Spotify</string>
 </resources>

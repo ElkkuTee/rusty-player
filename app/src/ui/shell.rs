@@ -230,6 +230,8 @@ impl Shell {
         }
         if crate::mobile() {
             Self::take_back(cx);
+            // The window starts active, so nothing else asks for this the first time.
+            model.update(cx, |m, _| m.look_for_music());
         }
         let feeder = model.downgrade();
         cx.spawn(async move |_, cx| {

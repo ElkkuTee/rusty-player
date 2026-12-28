@@ -11,6 +11,8 @@ use crate::web_api::auth::{Leg, SPOTIFY, open_browser};
 
 pub const KEY: &str = "jam";
 const LISTEN_ADDR: &str = "127.0.0.1:5588";
+/// Librespot picks another id on Android, and Spotify doesn't send people back to `LISTEN_ADDR` for that one.
+const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
 const SCOPES: [&str; 3] = ["streaming", "user-read-playback-state", "user-modify-playback-state"];
 const STORED_SPOTIFY_CREDENTIALS: i32 = 1;
 const PLAN_URL: &str = "https://spclient.wg.spotify.com/melody/v1/product_state?market=from_token";
@@ -48,13 +50,13 @@ async fn plan(http: &reqwest::Client, access: &str) -> Plan {
 }
 
 async fn connect(credentials: Credentials) -> Result<Session, librespot_core::Error> {
-    let session = Session::new(SessionConfig::default(), None);
+    let session = Session::new(SessionConfig { client_id: CLIENT_ID.into(), ..SessionConfig::default() }, None);
     session.connect(credentials, false).await?;
     Ok(session)
 }
 
 pub fn leg() -> Result<Leg> {
-    Leg::bind(&SPOTIFY, LISTEN_ADDR, &SessionConfig::default().client_id, &SCOPES.join(" "))
+    Leg::bind(&SPOTIFY, LISTEN_ADDR, CLIENT_ID, &SCOPES.join(" "))
 }
 
 /// Someone who just agreed in the browser, and what they pay for.
@@ -115,6 +117,11 @@ pub fn forget() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_system_signs_in_with_the_id_that_knows_the_way_back() {
+        assert_eq!(CLIENT_ID, SessionConfig::default().client_id, "the one librespot uses on a PC");
+    }
 
     #[test]
     fn the_plan_is_only_free_when_spotify_says_so() {

@@ -109,7 +109,17 @@ fn bind_login_server(addr: &str) -> Result<tiny_http::Server> {
 }
 
 #[cfg(target_os = "android")]
-pub use crate::android::open_browser;
+pub use crate::android::{open_browser, own_address, stay_awake};
+
+/// Only phones stop an app that is behind the browser.
+#[cfg(not(target_os = "android"))]
+pub fn stay_awake() {}
+
+/// On a PC the browser is a window beside the app, so nobody needs a way back.
+#[cfg(not(target_os = "android"))]
+fn own_address() -> Option<String> {
+    None
+}
 
 #[cfg(not(target_os = "android"))]
 pub fn open_browser(url: &str) -> Result<()> {
@@ -150,8 +160,9 @@ fn wait_for_code(server: &tiny_http::Server, state: &str, then: Option<&str>) ->
             bail!(SIGN_IN_RESTARTED);
         }
         let page = |msg: &str| {
+            let back = own_address().map(|to| format!("<p><a href=\"{to}\" style=\"color:#9db2ff\">Open Rusty Player</a>")).unwrap_or_default();
             tiny_http::Response::from_string(format!(
-                "<!doctype html><meta charset=utf-8><body style=\"background:#000;color:#fff;font:600 20px Segoe UI,system-ui;display:grid;place-items:center;height:90vh\">{msg}"
+                "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><body style=\"background:#000;color:#fff;font:600 20px Segoe UI,system-ui;display:grid;place-items:center;height:90vh\"><main style=\"text-align:center\">{msg}{back}</main>"
             ))
             .with_header("Content-Type: text/html; charset=utf-8".parse::<tiny_http::Header>().unwrap())
         };

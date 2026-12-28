@@ -929,6 +929,22 @@ fn the_sleep_timer_takes_a_time_of_your_own(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_phone_looks_for_its_music_again_when_the_person_comes_back(cx: &mut TestAppContext) {
+    crate::PRETEND.set(Some((411., 891.)));
+    let (shell, asked, cx) = open(cx, (Route::Home, Tab::General), false, false, (411., 891.));
+    let looks = |asked: &Asked| std::iter::from_fn(|| asked.try_recv().ok()).filter(|r| matches!(r, Request::FindFiles { first: false })).count();
+    looks(&asked);
+    let model = shell.read_with(cx, |s, _| s.model.clone());
+    model.update(cx, |m, _| m.look_for_music());
+    assert_eq!(looks(&asked), 0, "not unless it was turned on");
+    model.update(cx, |m, _| {
+        m.prefs.find_music = true;
+        m.look_for_music();
+    });
+    assert_eq!(looks(&asked), 1);
+}
+
+#[gpui::test]
 fn a_phone_has_settings_of_its_own(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
     for room in [(320., 568.), (411., 891.), (800., 1280.), (891., 411.)] {
