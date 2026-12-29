@@ -10,10 +10,10 @@ use super::shell::Shell;
 use super::touch::Hot as _;
 use super::{icon, label, theme};
 use super::zoom::px;
-use crate::backend::Request;
-use crate::files::is_file;
-use crate::nav::Route;
-use crate::web_api::library::{Card, Track};
+use engine::backend::Request;
+use engine::files::is_file;
+use engine::nav::Route;
+use engine::web_api::library::{Card, Track};
 
 const LIST_MAX_H: f32 = 240.;
 const PAD: f32 = 6.;
@@ -24,7 +24,7 @@ const GLIDE: SpringConfig = SpringConfig::new(630.0, 43.0, 1.0);
 
 /// A finger needs more room than a mouse.
 fn item_h() -> f32 {
-    if crate::mobile() { 44. } else { 36. }
+    if engine::mobile() { 44. } else { 36. }
 }
 
 pub(super) fn profile_h() -> f32 {
@@ -137,7 +137,7 @@ impl Shell {
         let ix = rows.ys.len();
         rows.ys.push(rows.y);
         rows.y += item_h();
-        let hint = !crate::mobile() && !key.is_empty() && !self.model.read(cx).prefs.hide_shortcuts;
+        let hint = !engine::mobile() && !key.is_empty() && !self.model.read(cx).prefs.hide_shortcuts;
         row(id, text)
             .gap(px(10.))
             .when(hint, |r| r.child(super::keycap(key_name(key)).ml_auto()))
@@ -266,7 +266,7 @@ impl Shell {
         if self.model.read(cx).plays_files() {
             let uris = uris.clone();
             let el = self.item(rows, "m-queue", "Add to queue", "w", move |this, _, cx| {
-                this.model.update(cx, |m, _| m.send(uris.iter().map(|uri| crate::player::Command::AddToQueue { uri: uri.clone() })));
+                this.model.update(cx, |m, _| m.send(uris.iter().map(|uri| engine::player::Command::AddToQueue { uri: uri.clone() })));
                 this.close_menu(cx);
                 this.drop_picks(cx);
             }, cx);
@@ -312,7 +312,7 @@ impl Shell {
             }, cx);
             rows.items.push(el.into_any_element());
         }
-        let held = crate::queue::Held { uri: t.uri.clone(), name: t.name.clone(), artists: t.artist_line(), cover: t.cover.clone() };
+        let held = engine::queue::Held { uri: t.uri.clone(), name: t.name.clone(), artists: t.artist_line(), cover: t.cover.clone() };
         let el = self.item(rows, "m-queue", "Add to queue", "w", move |this, _, cx| {
             this.model.update(cx, |m, _| m.queue_add(held.clone()));
             this.close_menu(cx);

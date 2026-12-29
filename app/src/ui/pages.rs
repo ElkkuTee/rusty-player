@@ -12,11 +12,15 @@ use super::shell::Shell;
 use super::tracks::{Sort, SortKey, view};
 use super::{art, icon, label, theme};
 use super::zoom::{px, unpx};
-use crate::nav::Route;
-use crate::state::fmt_time;
-use crate::web_api::library::{Card, Header, Home, Library, Me, Track};
+use engine::nav::Route;
+use engine::state::fmt_time;
+use engine::web_api::library::{Card, Header, Home, Library, Me, Track};
 
-const ROW_H: f32 = 56.;
+/// A row of a song list, with the spacing that was picked.
+fn row_h() -> f32 {
+    theme::row_h(56.)
+}
+
 
 #[derive(Clone, Copy)]
 pub(super) enum RowKind {
@@ -158,7 +162,8 @@ fn hour() -> Option<u16> {
     (!unsafe { libc::localtime_r(&at, &mut now) }.is_null()).then_some(now.tm_hour as u16)
 }
 
-fn play_pill(id: &'static str, name: &'static str, text: &'static str) -> gpui::Stateful<gpui::Div> {
+/// The one main button of a page.
+pub(super) fn main_pill(id: &'static str, name: &'static str, text: &'static str) -> gpui::Stateful<gpui::Div> {
     div().id(id).flex_none().cursor_pointer().child(super::motion::over((id, 0usize), div(), move |t| {
         div()
             .h(px(44.))
@@ -174,6 +179,24 @@ fn play_pill(id: &'static str, name: &'static str, text: &'static str) -> gpui::
             .child(label(text, 15., FontWeight::BOLD, theme::on_accent()))
             .into_any_element()
     }))
+}
+
+/// A button beside the main one.
+pub(super) fn soft_pill(id: &'static str, text: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .relative()
+        .h(px(44.))
+        .px(px(22.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .rounded(px(22.))
+        .bg(theme::key())
+        .shadow(vec![theme::rim(0.18)])
+        .cursor_pointer()
+        .child(super::motion::halo(id, theme::haze(), 22.))
+        .child(label(text, 15., FontWeight::SEMIBOLD, theme::text()))
 }
 
 pub(super) fn round_button(id: &'static str, name: &'static str, ink: gpui::Rgba) -> gpui::Stateful<gpui::Div> {
@@ -232,12 +255,15 @@ impl Shell {
     pub(super) fn main_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, bool) {
         let route = self.model.read(cx).history.current().clone();
         match route {
-            Route::Home => (self.home_page(cx), true),
+            Route::Home => self.home_page(window, cx),
+            Route::Drift => (self.drift_page(cx), false),
+            Route::Library => (self.library_panel(window, cx), false),
+            Route::NextUp => (self.next.clone().into_any_element(), false),
             Route::Search(q) => (self.search_page(&q, window, cx), true),
             Route::Settings => (self.settings_page(window, cx), true),
             Route::Profile => (self.profile_page(cx), true),
             Route::Lyrics => (self.lyrics_page(false, window, cx), false),
-            Route::Files(p) if p == crate::files::ALL && let Some(page) = self.files_page(window, cx) => (page, true),
+            Route::Files(p) if p == engine::files::ALL && let Some(page) = self.files_page(window, cx) => (page, true),
             Route::Artist(_) => (self.artist_page(&route, cx), true),
             r => (self.track_page(&r, window, cx), false),
         }
@@ -271,11 +297,11 @@ impl Shell {
         let mut cells = Vec::new();
         for (i, (c, cover)) in cards.into_iter().zip(covers).enumerate() {
             let key: SharedString = format!("{prefix}|{}", c.uri).into();
-            let radius = if c.round { wide / 2. } else { 20. };
+            let radius = if c.round { wide / 2. } else { theme::corner(wide) };
             let (at, origin) = (self.grid_at.clone(), origin.clone());
             let record = key.clone();
             ghosts.push(
-                body(&c, art(cover.clone(), px(wide), px(radius)))
+                body(&c, art(cover.clone(), px(wide), c.round))
                     .child(
                         gpui::canvas(
                             move |b, window, _| {
@@ -298,7 +324,7 @@ impl Shell {
             let route = Route::from_uri(&c.uri);
             let uri = c.uri.clone();
             let menu_card = c.clone();
-            let hero = self.hero(c.uri.clone(), super::hero::Rank::Card, cover, wide, radius);
+            let hero = self.hero(c.uri.clone(), super::hero::Rank::Card, cover, wide, c.round);
             let hero = div().rounded(px(radius)).shadow(vec![theme::drop_shadow(0.24, 12., 26.)]).child(hero).into_any_element();
             let card = body(&c, hero)
                 .id((prefix, i))
@@ -344,7 +370,7 @@ impl Shell {
         let row = kind.number().map(|n| n - 1);
         let picked = row.is_some_and(|i| self.is_picked(i, &t.uri));
         let cover = self.model.update(cx, |m, _| m.cover(t.cover.as_deref()));
-        let (tall, picture, spine) = if kind.number().is_some() { (ROW_H, 40., 11.) } else { (64., 48., 12.) };
+        let (tall, picture) = if kind.number().is_some() { (row_h(), 40.) } else { (theme::row_h(64.), 48.) };
         let title_color = if playing { theme::accent() } else { theme::text() };
         let track = t.clone();
         let menu_track = t.clone();
@@ -373,7 +399,7 @@ impl Shell {
                     .text_color(if playing { theme::accent() } else { theme::text_2() })
                     .map(|d| if picked { d.child(icon("check", 16., theme::accent())) } else { d.child(n.to_string()) })
             }))
-            .child(art(cover, px(picture), px(spine)))
+            .child(art(cover, px(picture), false))
             .child(
                 div()
                     .flex_1()
@@ -436,11 +462,11 @@ impl Shell {
         let phone = super::room::phone();
         let wide = if phone { PHONE_COVER } else { COVER_W };
         let size = px(wide);
-        let radius = if h.round { wide / 2. } else if phone { 20. } else { 28. };
+        let radius = if h.round { wide / 2. } else { theme::corner(wide) };
         let cover = if is_liked_songs(h) {
             div().size(size).flex_none().rounded(px(radius)).bg(theme::liked_cover()).flex().items_center().justify_center().child(icon("heart-fill", 64., theme::bright())).into_any_element()
-        } else if h.uri == crate::files::ALL {
-            super::files::tile(wide, 64., radius)
+        } else if h.uri == engine::files::ALL {
+            super::files::tile(wide)
         } else if h.image.is_none() && h.kind == "Profile" {
             let initial: String = h.title.chars().take(1).flat_map(char::to_uppercase).collect();
             div()
@@ -454,7 +480,7 @@ impl Shell {
                 .child(label(initial, 68., FontWeight::BOLD, theme::accent()))
                 .into_any_element()
         } else {
-            self.hero(h.uri.clone(), super::hero::Rank::Header, picture, wide, radius)
+            self.hero(h.uri.clone(), super::hero::Rank::Header, picture, wide, h.round)
         };
         let tint = self.page_tint(h, cx);
         let cover = div().flex_none().rounded(px(radius)).shadow(vec![theme::glow(tint, 0.4, 34.), theme::drop_shadow(0.34, 14., 26.)]).child(cover);
@@ -511,7 +537,12 @@ impl Shell {
     }
 
     fn play_button(&self, id: &'static str, context: String, first: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        play_pill(id, "play", "Play").on_click(cx.listener(move |this, _, _, cx| this.play(Some(context.clone()), Vec::new(), first.clone(), cx)))
+        main_pill(id, "play", "Play").on_click(cx.listener(move |this, _, _, cx| {
+            this.model.update(cx, |m, cx| {
+                m.play_list(context.clone(), first.clone());
+                m.tell_if_waiting(cx);
+            })
+        }))
     }
 
     fn save_button(&self, uri: String, artist: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -585,29 +616,22 @@ impl Shell {
         let length = page.complete.then(|| total_length(page.tracks.iter().map(|t| t.duration_ms).sum()));
         let top = self.list_scroll.logical_scroll_top();
         if self.bar_held.get().is_none() {
-            let long = self.view.len() as f32 * ROW_H > unpx(window.viewport_size().height);
+            let long = self.view.len() as f32 * row_h() > unpx(window.viewport_size().height);
             self.folded = long && (top.item_ix > 0 || unpx(top.offset_in_item) > 8.);
         }
         let folded = self.folded;
         let save = (!matches!(route, Route::Liked | Route::Files(_)) && !mine).then(|| self.save_button(page.header.uri.clone(), false, cx));
-        let shuffle_on = self.model.read(cx).playback.shuffle;
+        let shuffle_on = self.model.read(cx).shuffle().mixes();
         let context_uri = page.header.uri.clone();
         let shuffle = round_button("page-shuffle", "shuffle", if shuffle_on { theme::accent() } else { theme::text() }).on_click(cx.listener(move |this, _, _, cx| {
             this.model.update(cx, |m, cx| {
-                m.playback.shuffle = true;
-                m.send([crate::player::Command::SetShuffle { enabled: true }]);
+                m.play_shuffled(context_uri.clone());
+                m.tell_if_waiting(cx);
                 cx.notify();
-            });
-            let first = {
-                use rand::seq::IndexedRandom as _;
-                let m = this.model.read(cx);
-                let page = m.pages.values().find(|p| p.header.uri == context_uri);
-                page.and_then(|p| p.tracks.choose(&mut rand::rng())).map(|t| t.uri.clone()).unwrap_or_default()
-            };
-            this.play(Some(context_uri.clone()), Vec::new(), first, cx);
+            })
         }));
         let narrow = self.main_w < NARROW;
-        let all_files = page.header.uri == crate::files::ALL;
+        let all_files = page.header.uri == engine::files::ALL;
         let extras: usize = twins.iter().map(|g| g.len() - 1).sum();
         let find_twins = (extras > 0).then(|| {
             let tip = if self.picks.doubles { "Show all songs".to_owned() } else { format!("Show {extras} duplicate{}", if extras == 1 { "" } else { "s" }) };
@@ -618,7 +642,7 @@ impl Shell {
         });
         let locate = playing_at.filter(|_| !narrow).map(|at| {
             round_button("locate", "locate", theme::text()).tooltip(super::tip("Go to the song that is playing")).on_click(cx.listener(move |this, _, _, cx| {
-                let rows = (unpx(this.list_scroll.viewport_bounds().size.height) / ROW_H) as usize;
+                let rows = (unpx(this.list_scroll.viewport_bounds().size.height) / row_h()) as usize;
                 this.list_scroll.scroll_to(gpui::ListOffset { item_ix: at.saturating_sub(rows / 2), offset_in_item: px(0.) });
                 cx.notify();
             }))
@@ -667,12 +691,12 @@ impl Shell {
         let (in_header, in_bar) = if folded { (None, Some(actions)) } else { (Some(actions), None) };
         let header = self.header(&page.header, length, in_header, cx);
         let fold_cover = if all_files {
-            super::files::tile(44., 20., 13.)
+            super::files::tile(44.)
         } else if is_liked_songs(&page.header) {
             super::library::liked_tile(44.)
         } else {
             let cover = self.model.update(cx, |m, _| m.cover(page.header.image.as_deref()));
-            art(cover, px(44.), if page.header.round { px(22.) } else { px(13.) })
+            art(cover, px(44.), page.header.round)
         };
         let bar = in_bar.map(|actions| {
             let title = label(page.header.title.clone(), 22., FontWeight::BOLD, theme::text()).flex_1().min_w_0().truncate();
@@ -794,7 +818,7 @@ impl Shell {
             let rest = self.list_view.iter().filter(|&&i| i != at).map(|&i| i - usize::from(i > at)).collect();
             self.list_view = Rc::new(rest);
             let slot = self.list_gone.slot(row);
-            let height = self.list_scroll.bounds_for_item(slot).map_or(px(ROW_H), |b| b.size.height);
+            let height = self.list_scroll.bounds_for_item(slot).map_or(px(row_h()), |b| b.size.height);
             self.list_gone.add(slot, (at, track), height);
         }
         for at in self.list_gone.take_done() {
@@ -805,12 +829,12 @@ impl Shell {
             if old > 0 && self.view.starts_with(&self.list_view) {
                 let end = old + self.list_gone.len();
                 self.list_scroll.splice(end..end, new - old);
-                let _ = self.list_scroll.clone().with_uniform_item_height(px(ROW_H));
+                let _ = self.list_scroll.clone().with_uniform_item_height(px(row_h()));
             } else if self.list_view.starts_with(&self.view) && self.list_gone.len() == 0 {
                 self.list_scroll.splice(new..old, 0);
             } else {
                 self.list_gone.clear();
-                self.list_scroll.reset_with_uniform_height(new, px(ROW_H));
+                self.list_scroll.reset_with_uniform_height(new, px(row_h()));
             }
             self.list_view = self.view.clone();
         }
@@ -891,19 +915,19 @@ impl Shell {
             .map(|i| (i.name().to_owned(), i.artists(), i.cover("large").map(str::to_owned), None))
             .or_else(|| last.filter(|_| !shown).map(|t| (t.name.clone(), t.artist_line(), t.art.clone().or(t.cover.clone()), Some(t.uri.clone()))));
         let card = |id: &'static str, grow: f32, basis: f32| {
-            div().id(id).debug_selector(|| id.into()).relative().flex_grow(grow).flex_basis(px(basis)).min_w_0().h(px(if phone && id != "home-song" { HOME_LOW } else { HOME_H })).flex().rounded(px(28.)).shadow(vec![theme::rim(0.2), theme::drop_shadow(0.16, 14., 30.)])
+            div().id(id).debug_selector(|| id.into()).relative().flex_grow(grow).flex_basis(px(basis)).min_w_0().h(px(if phone && id != "home-song" { HOME_LOW } else { HOME_H })).flex().rounded(px(theme::skin().card)).shadow(vec![theme::rim(0.2), theme::drop_shadow(0.16, 14., 30.)])
         };
         let resume = song.map(|(name, by, picture, uri)| {
             let cover = self.model.update(cx, |m, _| m.cover(picture.as_deref()));
             let (title, text) = if playing { ("Playing now", "Pause") } else { ("Pick up where you left off", "Resume") };
-            let button = play_pill("home-resume", if playing { "pause" } else { "play" }, text).on_click(cx.listener(move |this, _, _, cx| match uri.clone() {
+            let button = main_pill("home-resume", if playing { "pause" } else { "play" }, text).on_click(cx.listener(move |this, _, _, cx| match uri.clone() {
                 Some(uri) => this.play(None, vec![uri.clone()], uri, cx),
                 None => this.model.update(cx, |m, cx| {
                     m.toggle_play();
                     cx.notify();
                 }),
             }));
-            card("home-song", 5., 380.).p(px(16.)).items_center().gap(px(22.)).bg(theme::lilac()).child(art(cover, px(HOME_H - 32.), px(18.))).child(
+            card("home-song", 5., 380.).p(px(16.)).items_center().gap(px(22.)).bg(theme::lilac()).child(art(cover, px(HOME_H - 32.), false)).child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -921,7 +945,7 @@ impl Shell {
         let words = |title: &'static str, text: SharedString, name: gpui::Rgba, ink: gpui::Rgba| {
             div().flex().flex_col().gap(px(2.)).child(label(title, 20., FontWeight::BOLD, name)).child(label(text, 14., FontWeight::NORMAL, ink))
         };
-        let shine = |id: &'static str| super::motion::halo(id, theme::shine().opacity(0.07), 28.);
+        let shine = |id: &'static str| super::motion::halo(id, theme::shine().opacity(0.07), theme::skin().card);
         let liked = lay(card("home-liked", 3., 200.))
             .cursor_pointer()
             .bg(theme::liked_cover())
@@ -930,7 +954,7 @@ impl Shell {
             .child(words("Liked Songs", liked.map_or("Every song you like".into(), SharedString::from), theme::bright(), theme::bright()))
             .on_click(cx.listener(|this, _, _, cx| this.go(Route::Liked, cx)));
         let signed_in = self.model.read(cx).signed_in();
-        let own = crate::files::count(self.model.read(cx).files.list.len());
+        let own = engine::files::count(self.model.read(cx).files.list.len());
         let files = lay(card("home-files", 3., 200.))
             .cursor_pointer()
             .bg(theme::lilac())
@@ -950,29 +974,26 @@ impl Shell {
                     cx.notify();
                 })
             }));
-        let lyrics = lay(card("home-lyrics", 3., 200.))
+        let drift = lay(card("home-drift", 3., 200.))
             .cursor_pointer()
             .bg(theme::line())
-            .child(shine("home-lyrics"))
-            .child(icon("lyrics", 26., theme::soft()))
-            .child(words("Open the lyrics", "They follow the song".into(), theme::text(), theme::soft()))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.model.update(cx, |m, cx| {
-                    m.toggle_lyrics();
-                    cx.notify();
-                })
-            }));
-        div().flex().flex_wrap().gap(px(16.)).children(resume).children(signed_in.then_some(liked)).child(files).child(if signed_in { lyrics } else { join }).into_any_element()
+            .child(shine("home-drift"))
+            .child(icon("drift", 28., theme::accent()))
+            .child(words("Drift", self.model.read(cx).drift_words().into(), theme::text(), theme::soft()))
+            .on_click(cx.listener(|this, _, _, cx| this.go(Route::Drift, cx)));
+        div().flex().flex_wrap().gap(px(16.)).children(resume).children(signed_in.then_some(liked)).child(files).child(if signed_in { drift } else { join }).into_any_element()
     }
 
-    fn home_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The home page that scrolls: glass cards, or the plain ones of the newer layouts.
+    pub(super) fn long_home(&mut self, glass: bool, cx: &mut Context<Self>) -> AnyElement {
         let (home, lib, error) = {
             let m = self.model.read(cx);
             (m.home.clone(), m.library.clone(), m.home_error.clone())
         };
         let room = self.main_w - 2. * page_x();
-        let hello = label(greeting(hour()), if super::room::phone() { 30. } else { 40. }, FontWeight::BOLD, theme::text()).line_height(relative(1.1)).pb(px(6.));
-        let mut body = page().child(hello).child(self.home_cards(home.as_ref(), cx));
+        let hello = self.hello(greeting(hour())).pb(px(6.));
+        let top = if glass { self.home_cards(home.as_ref(), cx) } else { self.home_top(home.as_ref(), cx) };
+        let mut body = page().child(hello).child(top);
         if let (None, Some(e)) = (&home, error) {
             body = body.child(label(SharedString::from(e), 15., FontWeight::NORMAL, theme::text_2()));
         }
@@ -1001,7 +1022,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::web_api::library::{Named, Recent};
+    use engine::web_api::library::{Named, Recent};
 
     fn track(album: &str) -> Track {
         Track {

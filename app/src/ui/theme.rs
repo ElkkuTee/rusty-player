@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use gpui::{BoxShadow, Rgba, SharedString, Styled, rgb, rgba};
 
 use super::zoom::px;
-use crate::look::Theme;
+use engine::look::Theme;
 
 macro_rules! inks {
     ($($name:ident),+; $($hue:ident),+ $(,)?) => {
@@ -60,8 +60,6 @@ const MOSS: Seed = seed([0x111a10, 0x090e08, 0x30442a, 0xf3f8ea, 0xadbd9c, 0xcfe
 const MONO: Seed = seed([0x0c0c0c, 0x000000, 0x2b2b2b, 0xffffff, 0xa8a8a8, 0xffffff, 0x000000, 0x262626, 0x1a1a1a, 0xffffff]);
 
 const WHITE: u32 = 0xffffff;
-const VIVID: f32 = 0.05;
-const SONG_LIGHT: f32 = 0.05;
 
 fn night() -> Palette {
     Palette {
@@ -191,35 +189,7 @@ fn daylight() -> Palette {
     }
 }
 
-fn song(cover: Rgba) -> Palette {
-    let most = cover.r.max(cover.g).max(cover.b).max(f32::EPSILON);
-    let least = cover.r.min(cover.g).min(cover.b);
-    let plain = most - least < VIVID;
-    let full = if plain { rgb(0x9aa3b8) } else { Rgba { r: cover.r / most, g: cover.g / most, b: cover.b / most, a: 1. } };
-    let (white, black) = (rgb(WHITE), rgb(0));
-    let calm = (SONG_LIGHT / luminance(mix(black, full, 0.32))).min(1.).powf(0.45);
-    let shade = |light: f32| mix(black, full, light * calm);
-    let turned = Rgba { r: full.b, g: full.r, b: full.g, a: 1. };
-    let on_accent = shade(0.1);
-    let accent = (4..=20).map(|i| mix(full, white, i as f32 / 20.)).find(|&c| contrast(c, on_accent) >= 9.).unwrap_or(white);
-    let hex = |c: Rgba| u32::from(c) >> 8;
-    let [top, low, raised] = [0.12, 0.06, 0.32].map(shade);
-    let seed = Seed {
-        top: hex(top),
-        low: hex(low),
-        raised: hex(raised),
-        text: hex(mix(full, white, 0.93)),
-        soft: hex(mix(mix(full, white, 0.62), black, 0.2)),
-        accent: hex(accent),
-        on_accent: hex(on_accent),
-        near: hex(shade(0.36)),
-        far: hex(mix(black, mix(full, turned, 0.45), 0.26)),
-        tint: hex(mix(full, white, 0.45)),
-    };
-    dark(&seed)
-}
-
-pub fn palette(theme: Theme, cover: Option<Rgba>) -> Palette {
+pub fn palette(theme: Theme) -> Palette {
     match theme {
         Theme::Night => night(),
         Theme::Aurora => dark(&AURORA),
@@ -229,7 +199,6 @@ pub fn palette(theme: Theme, cover: Option<Rgba>) -> Palette {
         Theme::Moss => dark(&MOSS),
         Theme::Mono => dark(&MONO),
         Theme::Daylight => daylight(),
-        Theme::Song => cover.map_or_else(night, song),
     }
 }
 
@@ -272,6 +241,7 @@ fn luminance(c: Rgba) -> f32 {
     0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
 }
 
+#[cfg(test)]
 pub fn contrast(a: Rgba, b: Rgba) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
@@ -285,15 +255,68 @@ pub fn danger() -> Rgba {
     rgb(0xc9485a)
 }
 
-pub fn mark() -> Rgba {
-    rgb(0xff406a)
-}
-
 pub fn liked_cover() -> gpui::Background {
     gpui::linear_gradient(135., gpui::linear_color_stop(rgb(0x4506f1), 0.), gpui::linear_color_stop(rgb(0xbde6dd), 1.))
 }
 
-pub const PANEL_R: f32 = 28.;
+/// Spotify's own DJ is blue there too.
+pub fn dj() -> Rgba {
+    rgb(0x2a62d8)
+}
+
+/// What a layout looks like: round corners, and glass or plain cards.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Skin {
+    pub glass: bool,
+    pub card: f32,
+    pub panel: f32,
+    pub row: f32,
+    /// How big the header of a page is.
+    pub title: f32,
+}
+
+thread_local! {
+    static SKIN: Cell<Skin> = const { Cell::new(Skin { glass: false, card: 18., panel: 20., row: 10., title: 32. }) };
+}
+
+pub fn skin() -> Skin {
+    SKIN.get()
+}
+
+pub fn wear(skin: Skin) {
+    SKIN.set(skin);
+}
+
+thread_local! {
+    static ROWS: Cell<f32> = const { Cell::new(0.) };
+}
+
+/// How close together the rows of lists are. True when it changed.
+pub fn space(spacing: engine::look::Spacing) -> bool {
+    use engine::look::Spacing;
+    let more = match spacing {
+        Spacing::Compact => -8.,
+        Spacing::Normal => 0.,
+        Spacing::Airy => 10.,
+    };
+    ROWS.replace(more) != more
+}
+
+/// The height of a row in a list that is usually this high.
+pub fn row_h(usual: f32) -> f32 {
+    let least: f32 = if super::room::phone() { 48. } else { 40. };
+    (usual + ROWS.get()).max(least.min(usual))
+}
+
+/// A panel beside a page.
+pub fn pane<E: Styled>(el: E, radius: f32) -> E {
+    if skin().glass { liquid(el, radius) } else { el.rounded(px(radius)).bg(panel()).border_1().border_color(line()) }
+}
+
+/// The round corners of a cover. Spotify only allows small ones, and only two sizes.
+pub fn corner(size: f32) -> f32 {
+    if size <= 64. { 4. } else { 8. }
+}
 
 pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     let part = |a: f32, b: f32| a + (b - a) * t.clamp(0., 1.);
@@ -319,14 +342,21 @@ fn sheet<E: Styled>(el: E, radius: f32, top: Rgba, bottom: Rgba, edge: Rgba) -> 
     el.rounded(px(radius)).bg(fill).border_1().border_color(edge)
 }
 
+/// A card that lies on the page: glass, or plain where the layout is.
 pub fn liquid<E: Styled>(el: E, radius: f32) -> E {
+    if !skin().glass {
+        return el.rounded(px(radius)).bg(mix(base(), card(), 0.86)).border_1().border_color(line());
+    }
     sheet(el, radius, liquid_top(), liquid_low(), line()).shadow(vec![drop_shadow(0.18, 18., 44.), rim(0.17)])
 }
 
 pub fn floating<E: Styled>(el: E, radius: f32) -> E {
     // On a small screen a card always lies over text, which would shine through.
-    if crate::mobile() {
+    if engine::mobile() {
         return docked(el, radius);
+    }
+    if !skin().glass {
+        return el.rounded(px(radius)).bg(bar()).border_1().border_color(track()).shadow(vec![drop_shadow(0.34, 12., 36.)]);
     }
     sheet(el, radius, float_top(), float_low(), track()).shadow(vec![drop_shadow(0.42, 22., 56.), rim(0.24)])
 }
@@ -337,10 +367,15 @@ pub fn docked<E: Styled>(el: E, radius: f32) -> E {
 }
 
 pub fn lilac() -> gpui::Background {
+    if !skin().glass {
+        return mix(base(), card(), 0.86).into();
+    }
     gpui::linear_gradient(150., gpui::linear_color_stop(lilac_near(), 0.), gpui::linear_color_stop(lilac_far(), 0.7))
 }
 
+/// The light along the upper edge, which only glass has.
 pub fn rim(strength: f32) -> BoxShadow {
+    let strength = if skin().glass { strength } else { 0. };
     BoxShadow::new(px(0.), px(1.), rgb(WHITE).opacity(strength).into()).inset()
 }
 
@@ -356,9 +391,7 @@ mod tests {
     use super::*;
 
     fn everything() -> Vec<(String, Palette)> {
-        let covers = [0x8c1f1f, 0x8c6a10, 0x2b8c1f, 0x1f8c8a, 0x1f2f8c, 0x7a1f8c, 0x8c8c8c, 0x333333, 0x1400b0, 0x8c8a10];
-        let themes = Theme::ALL.iter().map(|&t| (t.name().to_owned(), palette(t, None)));
-        themes.chain(covers.map(|c| (format!("song {c:06x}"), palette(Theme::Song, Some(rgb(c)))))).collect()
+        Theme::ALL.iter().map(|&t| (t.name().to_owned(), palette(t))).collect()
     }
 
     #[test]
@@ -394,16 +427,8 @@ mod tests {
     }
 
     #[test]
-    fn a_grey_cover_does_not_turn_the_app_red() {
-        let p = palette(Theme::Song, Some(rgb(0x4a4a4b)));
-        assert!((p.accent.r - p.accent.b).abs() < 0.12, "{:?}", p.accent);
-        let red = palette(Theme::Song, Some(rgb(0x8c1010)));
-        assert!(red.accent.r > red.accent.b + 0.1 && red.glow_near.r > red.glow_near.b + 0.2);
-    }
-
-    #[test]
     fn only_daylight_is_light() {
-        let light: Vec<_> = Theme::ALL.iter().filter(|&&t| is_light(&palette(t, None))).collect();
+        let light: Vec<_> = Theme::ALL.iter().filter(|&&t| is_light(&palette(t))).collect();
         assert_eq!(light, [&Theme::Daylight]);
     }
 

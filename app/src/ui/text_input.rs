@@ -186,7 +186,7 @@ impl TextInput {
 
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
         cx.emit(InputEvent::Submit(self.content.to_string()));
-        if crate::mobile() {
+        if engine::mobile() {
             // The keyboard is in the way of what comes next.
             window.blur(cx);
         }
@@ -194,7 +194,7 @@ impl TextInput {
 
     fn escape(&mut self, _: &Clear, window: &mut Window, cx: &mut Context<Self>) {
         // On a phone this is Back or the keyboard's own arrow, and both only put the keyboard away.
-        if crate::mobile() {
+        if engine::mobile() {
             window.blur(cx);
             cx.notify();
         } else {
@@ -838,7 +838,7 @@ impl Render for TextInput {
             .text_size(letters(self.letter))
             .line_height(letters(self.letter + 6.))
             .text_color(theme::text())
-            .children(crate::mobile().then(|| Self::holds(cx)))
+            .children(engine::mobile().then(|| Self::holds(cx)))
             .child(TextElement { input: cx.entity() })
             .children(tools)
     }

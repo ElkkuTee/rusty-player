@@ -6,28 +6,31 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Bounds, Context, FontWeight, IntoElement, MouseButton, ParentElement, PathPromptOptions, Pixels, RenderImage, Rgba, SharedString, Styled, Task, div, img,
+    AnyElement, Bounds, Context, FontWeight, IntoElement, MouseButton, ParentElement, PathPromptOptions, Pixels, RenderImage, SharedString, Styled, Task, div, img,
     prelude::*, relative,
 };
 
 use super::picture::{self, Source};
 use super::player_bar::{follow_mouse, fraction, measure};
-use super::settings::{chip, group, row};
+use super::settings::{chip, part, row};
 use super::shell::Shell;
 use super::sky::{Kind, Scene, thumbnail};
 use super::theme::{self, Palette};
 use super::zoom::px;
+use super::layouts::{self, Kind as LayoutKind};
 use super::{icon, label};
 use super::touch::Hot as _;
-use crate::look::{Backdrop, Look, Picture, TEXT_SIZES, Theme};
-use crate::nav::Route;
-use crate::store::{Prefs, ZOOMS};
+use engine::look::{Backdrop, Look, Picture, Theme};
+use engine::nav::Route;
+use engine::store::Prefs;
 
 const EASE: Duration = Duration::from_millis(420);
 const FRAME: Duration = Duration::from_millis(16);
-const TILE_W: f32 = 136.;
-const TILE_H: f32 = 84.;
-const TILE_R: f32 = 18.;
+/// How large the pictures of the backgrounds are painted.
+const PAINTED: (u32, u32) = (320, 176);
+const TILE_R: f32 = 12.;
+const TILE_GAP: f32 = 12.;
+const THEME_H: f32 = 56.;
 const FONT_ROW: f32 = 36.;
 const FONTS_SHOWN: usize = 6;
 const BLUR_MOST: f32 = 32.;
@@ -51,7 +54,7 @@ pub(super) struct LookPage {
     fonts: Option<Rc<Vec<SharedString>>>,
     all_fonts: bool,
     previews: Vec<(Backdrop, Arc<RenderImage>)>,
-    previews_of: Option<(Palette, u64, String)>,
+    previews_of: Option<(Palette, u64)>,
     painting: Option<Task<()>>,
     easing: Option<Task<()>>,
 }
@@ -65,7 +68,7 @@ impl LookPage {
 }
 
 fn keep_picture(path: &Path) -> Result<Picture, &'static str> {
-    let to = crate::look::picture_file().ok_or(NOT_A_PICTURE)?;
+    let to = engine::look::picture_file().ok_or(NOT_A_PICTURE)?;
     let long = std::fs::metadata(path).map_err(|_| NOT_A_PICTURE)?.len();
     if long > picture::MOST_FILE {
         return Err(TOO_BIG);
@@ -88,84 +91,112 @@ fn readable(names: Vec<String>) -> Vec<SharedString> {
     names.into_iter().filter(words).map(SharedString::from).collect()
 }
 
-fn picked(tile: gpui::Stateful<gpui::Div>, on: bool) -> gpui::Stateful<gpui::Div> {
-    tile.border_2().border_color(if on { theme::accent() } else { theme::accent().opacity(0.) })
+/// Lays tiles beside each other so that they fill the whole width.
+struct Grid {
+    across: usize,
+    wide: f32,
 }
 
-const TILE_GAP: f32 = 12.;
-/// The frame around a picked tile, on both sides.
-const TILE_FRAME: f32 = 10.;
-
-/// On a phone the tiles share the whole width, two of them at least.
-fn tile_w() -> f32 {
-    let room = super::room::now();
-    if !room.phone {
-        return TILE_W;
+impl Grid {
+    fn new(room: f32, least: f32) -> Self {
+        let across = (((room + TILE_GAP) / (least + TILE_GAP)).floor() as usize).max(2);
+        Self { across, wide: ((room - TILE_GAP * (across - 1) as f32) / across as f32).floor() }
     }
-    let (_, right, _, left) = room.covered;
-    let wide = room.wide - left - right - 2. * (room.page_x + super::settings::card_x()) - 2.;
-    let beside = ((wide + TILE_GAP) / (TILE_W + TILE_FRAME + TILE_GAP)).floor().max(2.);
-    ((wide + TILE_GAP) / beside - TILE_GAP - TILE_FRAME).floor()
+
+    fn show(&self, tiles: impl Iterator<Item = AnyElement>) -> gpui::Div {
+        let tiles: Vec<_> = tiles.collect();
+        debug_assert!(self.across > 0);
+        div().flex().flex_wrap().gap(px(TILE_GAP)).children(tiles)
+    }
 }
 
-fn tile(id: (&'static str, usize), name: &'static str, on: bool, face: AnyElement) -> gpui::Stateful<gpui::Div> {
-    let frame = picked(div().id((id.0, id.1 + 100)), on).p(px(3.)).rounded(px(TILE_R + 5.)).child(
-        div().relative().w(px(tile_w())).h(px(TILE_H)).rounded(px(TILE_R)).overflow_hidden().shadow(vec![theme::rim(0.2)]).child(face),
-    );
+/// One thing to pick, with its name below it. The frame shows which one is on.
+fn tile(id: (&'static str, usize), name: &'static str, on: bool, wide: f32, high: f32, face: AnyElement) -> gpui::Stateful<gpui::Div> {
+    let ring = if on { theme::accent() } else { theme::accent().opacity(0.) };
+    let frame = div().w(px(wide)).h(px(high)).p(px(3.)).rounded(px(TILE_R + 5.)).border_2().border_color(ring).child(div().relative().size_full().rounded(px(TILE_R)).overflow_hidden().child(face));
     div()
         .id(id)
+        .debug_selector(move || format!("{}-{}", id.0, id.1))
+        .w(px(wide))
         .flex()
         .flex_col()
         .items_center()
         .gap(px(6.))
         .cursor_pointer()
-        .child(super::motion::lift(id, frame))
-        .child(label(name, 13., FontWeight::SEMIBOLD, if on { theme::text() } else { theme::soft() }))
+        .child(super::motion::lift(id, div().id((id.0, id.1 + 100)).child(frame)))
+        .child(label(name, 13., FontWeight::SEMIBOLD, if on { theme::text() } else { theme::soft() }).truncate())
 }
 
-fn swatch(theme: Theme, cover: Option<Rgba>) -> AnyElement {
-    let p = theme::palette(theme, cover);
-    let sky = gpui::linear_gradient(200., gpui::linear_color_stop(p.glow_near, 0.), gpui::linear_color_stop(p.sky_low, 0.9));
-    let line = |wide: f32, colour: Rgba| div().w(px(wide)).h(px(5.)).rounded(px(2.5)).bg(colour);
-    let wide = (tile_w() - 50.).min(74.);
-    let glass = div()
-        .absolute()
-        .left(px(10.))
-        .bottom(px(10.))
-        .w(px(wide))
-        .h(px(34.))
-        .px(px(9.))
-        .flex()
-        .flex_col()
-        .justify_center()
-        .gap(px(5.))
-        .rounded(px(11.))
-        .bg(p.liquid_top)
-        .shadow(vec![theme::rim(0.2)])
-        .child(line(wide - 30., p.text))
-        .child(line(wide - 44., p.text_2));
-    let dot = div().absolute().right(px(12.)).bottom(px(14.)).size(px(24.)).rounded_full().bg(p.accent).shadow(vec![theme::glow(p.accent, 0.35, 12.)]);
-    let note = (theme == Theme::Song).then(|| div().absolute().right(px(17.)).bottom(px(19.)).child(icon("disc", 14., p.on_accent)));
-    div().size_full().rounded(px(TILE_R)).bg(sky).child(glass).child(dot).children(note).into_any_element()
+fn swatch(theme: Theme) -> AnyElement {
+    let p = theme::palette(theme);
+    let sky = gpui::linear_gradient(140., gpui::linear_color_stop(p.glow_near, 0.), gpui::linear_color_stop(p.sky_low, 0.9));
+    let dot = div().absolute().right(px(14.)).top(px(12.)).size(px(16.)).rounded_full().bg(p.accent);
+    div().size_full().rounded(px(TILE_R)).bg(sky).child(dot).into_any_element()
+}
+
+#[derive(Clone, Copy)]
+enum Ink {
+    Panel,
+    Page,
+    Player,
+}
+
+/// A small picture of a layout: where its parts are, in percent of the window, and how round they are.
+fn sketch(kind: LayoutKind) -> &'static [(f32, f32, f32, f32, Ink, f32)] {
+    use Ink::*;
+    match kind {
+        LayoutKind::Calm => &[(0., 0., 6., 76., Panel, 3.), (8., 0., 92., 72., Page, 3.), (14., 82., 72., 18., Player, 6.)],
+        LayoutKind::Library => &[(0., 0., 26., 78., Panel, 3.), (28., 0., 48., 78., Page, 3.), (78., 0., 22., 78., Panel, 3.), (0., 84., 100., 16., Player, 1.)],
+        LayoutKind::Stage => &[(0., 0., 36., 100., Panel, 3.), (7., 12., 22., 50., Player, 3.), (39., 0., 61., 12., Panel, 3.), (39., 19., 61., 81., Page, 3.)],
+        LayoutKind::Glass => &[
+            (1., 3., 8., 94., Panel, 9.),
+            (13., 6., 27., 26., Page, 7.),
+            (43., 6., 27., 26., Page, 7.),
+            (73., 6., 26., 26., Page, 7.),
+            (13., 40., 86., 32., Page, 7.),
+            (18., 80., 72., 18., Player, 9.),
+        ],
+        LayoutKind::Tiles => &[
+            (0., 0., 34., 64., Panel, 3.),
+            (36., 0., 34., 30., Page, 3.),
+            (36., 34., 16., 30., Page, 3.),
+            (54., 34., 16., 30., Page, 3.),
+            (0., 68., 16., 32., Page, 3.),
+            (18., 68., 16., 32., Page, 3.),
+            (36., 68., 16., 32., Page, 3.),
+            (54., 68., 16., 32., Page, 3.),
+            (73., 0., 27., 54., Panel, 3.),
+            (73., 58., 27., 42., Player, 3.),
+        ],
+    }
+}
+
+fn layout_face(kind: LayoutKind) -> AnyElement {
+    let parts = sketch(kind).iter().map(|&(x, y, w, h, ink, round)| {
+        let colour = match ink {
+            Ink::Panel => theme::track(),
+            Ink::Page => theme::haze(),
+            Ink::Player => theme::accent(),
+        };
+        div().absolute().left(relative(x / 100.)).top(relative(y / 100.)).w(relative(w / 100.)).h(relative(h / 100.)).rounded(px(round)).bg(colour)
+    });
+    div().size_full().p(px(8.)).bg(theme::well()).child(div().relative().size_full().children(parts)).into_any_element()
 }
 
 impl Shell {
     pub(super) fn match_look(&mut self, cx: &mut Context<Self>) {
-        let (look, zoom, playing) = {
-            let m = self.model.read(cx);
-            (m.prefs.look.clone(), m.prefs.zoom(), m.front().and_then(|i| i.cover("large")).map(str::to_owned))
+        let (look, zoom) = {
+            let p = &self.model.read(cx).prefs;
+            (p.look.clone(), p.zoom())
         };
         let font = look.font.clone().map_or(SharedString::new_static(theme::USUAL_FONT), SharedString::from);
         let sizes = super::zoom::set(zoom, look.text());
-        if theme::set_font(font) | sizes {
+        if theme::set_font(font) | sizes | theme::space(look.spacing) {
             self.list_scroll.remeasure();
             cx.refresh_windows();
         }
-        let tint = if look.theme == Theme::Song { self.model.update(cx, |m, cx| m.tint(playing.as_deref(), cx)) } else { None };
-        if look.theme == Theme::Song && playing.is_some() && tint.is_none() {
-            return;
-        }
-        if theme::aim(theme::palette(look.theme, tint)) {
+        self.match_calm(cx);
+        if theme::aim(theme::palette(look.theme)) {
             self.ease_colours(cx);
         }
     }
@@ -204,39 +235,52 @@ impl Shell {
             (m.history.current().clone(), m.prefs.look.clone(), m.front().and_then(|i| i.cover("large")).map(str::to_owned))
         };
         if route == Route::Lyrics {
-            let tint = self.model.update(cx, |m, cx| m.tint(playing.as_deref(), cx));
+            let tint = if look.cover_tint { self.model.update(cx, |m, cx| m.tint(playing.as_deref(), cx)) } else { None };
             return Some((Scene::song(ink, tint.unwrap_or(ink.selected)), 0.));
         }
         let (cover, strength) = match &route {
             Route::Liked => (None, 0.85),
-            Route::Home => (playing.clone(), 0.3),
+            Route::Home => (playing, 0.3),
             page => (self.model.read(cx).pages.get(page).and_then(|p| p.header.image.clone()), 0.5),
         };
-        let tint = if route == Route::Liked { Some(ink.liked) } else { self.model.update(cx, |m, cx| m.tint(cover.as_deref(), cx)) };
+        let tint = if route == Route::Liked { Some(ink.liked) } else if !look.cover_tint { None } else { self.model.update(cx, |m, cx| m.tint(cover.as_deref(), cx)) };
         let mut dim = 0.;
-        let kind = match (look.backdrop, playing, &look.picture) {
-            (Backdrop::Plain, ..) => Kind::Plain,
-            (Backdrop::Aurora, ..) => Kind::Aurora,
-            (Backdrop::Gradient, ..) => Kind::Gradient,
-            (Backdrop::Cover, Some(url), _) => {
-                let image = self.model.update(cx, |m, _| m.cover(Some(&url)))?;
-                Kind::Picture(Source::cover(&url, image, ink.sky_low))
-            }
-            (Backdrop::Picture, _, Some(p)) => {
+        let kind = match (look.backdrop, &look.picture) {
+            (Backdrop::Plain, _) => Kind::Plain,
+            (Backdrop::Aurora, _) => Kind::Aurora,
+            (Backdrop::Gradient, _) => Kind::Gradient,
+            (Backdrop::Picture, Some(p)) => {
                 dim = f32::from(look.dim) / 100.;
-                Kind::Picture(Source::file(crate::look::picture_file()?, p.stamp, f32::from(look.blur)))
+                Kind::Picture(Source::file(engine::look::picture_file()?, p.stamp, f32::from(look.blur)))
             }
             _ => Kind::Stars,
         };
-        let scene = Scene::new(ink, kind, look.moving);
+        let scene = Scene::new(ink, kind, look.moving && !self.calm);
         Some((match tint {
             Some(tint) => scene.lit(tint, strength),
             None => scene,
         }, dim))
     }
 
-    fn pick_look(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Look)) {
+    pub(super) fn change_look(&mut self, edit: impl FnOnce(&mut Look), cx: &mut Context<Self>) {
         self.edit_prefs(cx, |p| edit(&mut p.look));
+    }
+
+    pub(super) fn pick_layout(&mut self, kind: LayoutKind, cx: &mut Context<Self>) {
+        self.change_look(|l| l.layout = kind, cx);
+        if !super::room::phone() && super::room::now().wide < layouts::of(kind).least() {
+            self.model.update(cx, |m, cx| m.show_notice(format!("Make the window wider to see {}", kind.name()), cx));
+        }
+    }
+
+    /// Less movement: because someone asked for it, or to save the battery.
+    pub(super) fn match_calm(&mut self, cx: &mut Context<Self>) {
+        let p = &self.model.read(cx).prefs;
+        let calm = p.look.still || if engine::mobile() { p.save_battery } else { !p.full_power && self.on_battery };
+        if std::mem::replace(&mut self.calm, calm) != calm {
+            cx.defer(move |cx| cx.set_reduce_motion(calm));
+            cx.notify();
+        }
     }
 
     fn choose_picture(&mut self, cx: &mut Context<Self>) {
@@ -252,11 +296,11 @@ impl Shell {
 
     pub(super) fn picture_kept(&mut self, kept: Result<Picture, &'static str>, cx: &mut Context<Self>) {
         match kept {
-            Ok(picture) => self.pick_look(cx, |l| {
+            Ok(picture) => self.change_look(|l| {
                 l.moving |= picture.moves;
                 l.backdrop = Backdrop::Picture;
                 l.picture = Some(picture);
-            }),
+            }, cx),
             Err(why) => self.model.update(cx, |m, cx| m.show_notice(why.to_owned(), cx)),
         }
     }
@@ -265,11 +309,12 @@ impl Shell {
         if backdrop == Backdrop::Picture && self.model.read(cx).prefs.look.picture.is_none() {
             self.choose_picture(cx);
         } else {
-            self.pick_look(cx, |l| l.backdrop = backdrop);
+            self.change_look(|l| l.backdrop = backdrop, cx);
         }
     }
 
-    pub(super) fn slide_row(&mut self, id: &'static str, name: &'static str, at: f32, shown: String, slide: Slide, cx: &mut Context<Self>) -> AnyElement {
+    /// A line to drag along. `act` gets the new place, and whether the person let go.
+    pub(super) fn slider(&mut self, id: &'static str, wide: Option<f32>, at: f32, act: impl Fn(&mut Self, f32, bool, &mut Context<Self>) + Copy + 'static, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let line = self.slides.lines.entry(id).or_default().clone();
         let (pressed, dragged) = (line.clone(), line.clone());
         let at = at.clamp(0., 1.);
@@ -278,10 +323,14 @@ impl Shell {
                 div().absolute().right(px(-7.)).top(px(-5.)).size(px(14.)).rounded_full().bg(theme::text()).shadow(vec![theme::drop_shadow(0.3, 1., 4.)]),
             ),
         );
-        let slider = div()
+        div()
             .id(id)
+            .debug_selector(move || id.into())
             .relative()
-            .w(px(LINE_W))
+            .map(|d| match wide {
+                Some(wide) => d.w(px(wide)),
+                None => d.w_full(),
+            })
             .h(px(24.))
             .flex()
             .items_center()
@@ -290,19 +339,23 @@ impl Shell {
             .child(follow_mouse(cx, move |this: &mut Self, to, released, cx| {
                 if this.slides.held == Some(id) {
                     this.slides.held = (!released).then_some(id);
-                    this.slide_pref(slide, fraction(dragged.get(), to), released, cx);
+                    act(this, fraction(dragged.get(), to), released, cx);
                 }
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                     this.slides.held = Some(id);
-                    this.slide_pref(slide, fraction(pressed.get(), e.position), false, cx);
+                    act(this, fraction(pressed.get(), e.position), false, cx);
                 }),
             )
-            .child(track);
+            .child(track)
+    }
+
+    fn slide_control(&mut self, id: &'static str, at: f32, shown: String, slide: Slide, cx: &mut Context<Self>) -> AnyElement {
+        let slider = self.slider(id, Some(LINE_W), at, move |this, to, released, cx| this.slide_pref(slide, to, released, cx), cx);
         let shown = label(shown, 13., FontWeight::SEMIBOLD, theme::soft()).w(px(46.)).flex_none().text_right();
-        row(name).child(div().flex().flex_none().items_center().gap(px(10.)).child(slider).child(shown)).into_any_element()
+        div().flex().flex_none().items_center().gap(px(10.)).child(slider).child(shown).into_any_element()
     }
 
     fn slide_pref(&mut self, slide: Slide, to: f32, settled: bool, cx: &mut Context<Self>) {
@@ -318,13 +371,11 @@ impl Shell {
 
     fn paint_previews(&mut self, cx: &mut Context<Self>) {
         let ink = theme::goal();
-        let (url, picture, blur) = {
-            let m = self.model.read(cx);
-            let look = &m.prefs.look;
-            (m.front().and_then(|i| i.cover("large")).map(str::to_owned), look.picture.clone(), f32::from(look.blur))
+        let (picture, blur) = {
+            let look = &self.model.read(cx).prefs.look;
+            (look.picture.clone(), f32::from(look.blur))
         };
-        let cover = url.as_deref().and_then(|url| self.model.update(cx, |m, _| m.cover(Some(url)))).map(|image| (url.unwrap_or_default(), image));
-        let of = (ink, picture.as_ref().map_or(0, |p| p.stamp), cover.as_ref().map(|(url, _)| url.clone()).unwrap_or_default());
+        let of = (ink, picture.as_ref().map_or(0, |p| p.stamp));
         if self.look_page.previews_of.as_ref() == Some(&of) {
             return;
         }
@@ -337,8 +388,7 @@ impl Shell {
                     Backdrop::Aurora => Kind::Aurora,
                     Backdrop::Gradient => Kind::Gradient,
                     Backdrop::Plain => Kind::Plain,
-                    Backdrop::Cover => cover.clone().map_or(Kind::Gradient, |(url, image)| Kind::Picture(Source::cover(&url, image, ink.sky_low))),
-                    Backdrop::Picture => match (crate::look::picture_file(), &picture) {
+                    Backdrop::Picture => match (engine::look::picture_file(), &picture) {
                         (Some(path), Some(p)) => Kind::Picture(Source::file(path, p.stamp, blur * 0.15)),
                         _ => Kind::Plain,
                     },
@@ -347,7 +397,7 @@ impl Shell {
             })
             .collect();
         self.look_page.painting = Some(cx.spawn(async move |this, cx| {
-            let (wide, high) = ((TILE_W * 2.) as u32, (TILE_H * 2.) as u32);
+            let (wide, high) = PAINTED;
             let painted = cx.background_executor().spawn(async move { kinds.into_iter().map(|(b, kind)| (b, thumbnail(&Scene::new(ink, kind, false), wide, high))).collect::<Vec<_>>() }).await;
             this.update(cx, |this, cx| {
                 for (_, old) in std::mem::replace(&mut this.look_page.previews, painted) {
@@ -368,55 +418,62 @@ impl Shell {
         }
     }
 
-    fn themes(&mut self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let cover = self.model.update(cx, |m, cx| {
-            let url = m.front().and_then(|i| i.cover("large")).map(str::to_owned);
-            m.tint(url.as_deref(), cx)
+    /// The layouts and the themes, above the rows of the Look page.
+    pub(super) fn look_parts(&mut self, p: &Prefs, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let look = &p.look;
+        let room = self.settings_w();
+        let grid = Grid::new(room, if super::room::phone() { 140. } else { 170. });
+        let shapes = LayoutKind::ALL.iter().enumerate().map(|(i, &k)| {
+            tile(("layout", i), k.name(), look.layout == k, grid.wide, 116., layout_face(k)).on_click(cx.listener(move |this, _, _, cx| this.pick_layout(k, cx))).into_any_element()
         });
-        let tiles = Theme::ALL.iter().enumerate().map(|(i, &t)| {
-            tile(("theme", i), t.name(), look.theme == t, swatch(t, cover)).on_click(cx.listener(move |this, _, _, cx| this.pick_look(cx, |l| l.theme = t)))
+        let shapes = part("Layout", grid.show(shapes));
+        let grid = Grid::new(room, if super::room::phone() { 140. } else { 130. });
+        let colours = Theme::ALL.iter().enumerate().map(|(i, &t)| {
+            tile(("theme", i), t.name(), look.theme == t, grid.wide, THEME_H + 10., swatch(t)).on_click(cx.listener(move |this, _, _, cx| this.change_look(|l| l.theme = t, cx))).into_any_element()
         });
-        div().flex().flex_wrap().gap(px(TILE_GAP)).pt(px(6.)).pb(px(14.)).children(tiles).into_any_element()
+        vec![shapes, part("Theme", grid.show(colours))]
     }
 
-    fn backdrops(&mut self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn backdrop_row(&mut self, p: &Prefs, cx: &mut Context<Self>) -> AnyElement {
         self.paint_previews(cx);
+        let look = &p.look;
+        let grid = Grid::new(self.settings_w() - 2. * super::settings::card_x() - 2., 110.);
         let previews = self.look_page.previews.clone();
         let tiles = Backdrop::ALL.iter().enumerate().map(|(i, &b)| {
             let empty = b == Backdrop::Picture && look.picture.is_none();
             let face = match previews.iter().find(|(of, _)| *of == b).filter(|_| !empty) {
-                Some((_, sheet)) => img(sheet.clone()).size_full().aspect_ratio(tile_w() / TILE_H).object_fit(gpui::ObjectFit::Cover).rounded(px(TILE_R)).into_any_element(),
-                None if empty => div().size_full().rounded(px(TILE_R)).bg(theme::key()).flex().items_center().justify_center().child(icon("plus", 22., theme::soft())).into_any_element(),
-                None => div().size_full().rounded(px(TILE_R)).bg(theme::key()).into_any_element(),
+                Some((_, sheet)) => img(sheet.clone()).size_full().object_fit(gpui::ObjectFit::Cover).rounded(px(TILE_R)).into_any_element(),
+                None => div().size_full().bg(theme::key()).flex().items_center().justify_center().children(empty.then(|| icon("plus", 22., theme::soft()))).into_any_element(),
             };
-            tile(("backdrop", i), b.name(), look.backdrop == b, face).on_click(cx.listener(move |this, _, _, cx| this.pick_backdrop(b, cx)))
+            tile(("backdrop", i), b.name(), look.backdrop == b, grid.wide, 84., face).on_click(cx.listener(move |this, _, _, cx| this.pick_backdrop(b, cx))).into_any_element()
         });
-        div().flex().flex_wrap().gap(px(TILE_GAP)).pt(px(6.)).pb(px(10.)).children(tiles).into_any_element()
+        div().pb(px(14.)).child(row("Background", "")).child(grid.show(tiles)).into_any_element()
     }
 
-    fn picture_row(&mut self, name: String, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn picture_row(&mut self, p: &Prefs, cx: &mut Context<Self>) -> AnyElement {
         let change = super::setup::quiet_button("look-picture", "Change").self_center().on_click(cx.listener(|this, _, _, cx| this.choose_picture(cx)));
-        row("Picture")
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .min_w_0()
-                    .gap(px(14.))
-                    .child(label(name, 13., FontWeight::MEDIUM, theme::text_2()).truncate())
-                    .child(change),
-            )
-            .into_any_element()
+        row("Your picture", p.look.picture.as_ref().map(|kept| kept.name.clone()).unwrap_or_default()).child(change).into_any_element()
     }
 
-    fn fonts(&mut self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn dim_control(&mut self, p: &Prefs, cx: &mut Context<Self>) -> AnyElement {
+        let dim = p.look.dim;
+        self.slide_control("look-dim", f32::from(dim) / DIM_MOST, format!("{dim}%"), |p, to| p.look.dim = (to * DIM_MOST).round() as u8, cx)
+    }
+
+    pub(super) fn blur_control(&mut self, p: &Prefs, cx: &mut Context<Self>) -> AnyElement {
+        let blur = p.look.blur;
+        self.slide_control("look-blur", f32::from(blur) / BLUR_MOST, blur.to_string(), |p, to| p.look.blur = (to * BLUR_MOST).round() as u8, cx)
+    }
+
+    pub(super) fn font_row(&mut self, p: &Prefs, cx: &mut Context<Self>) -> AnyElement {
+        let look = &p.look;
         let all = self.look_page.fonts.get_or_insert_with(|| Rc::new(readable(cx.text_system().all_font_names()))).clone();
         let chosen = look.font.clone().unwrap_or_else(|| theme::USUAL_FONT.to_owned());
         let mut few: Vec<SharedString> = GOOD_FONTS.iter().filter(|f| **f == theme::USUAL_FONT || all.iter().any(|a| a == *f)).map(|f| SharedString::new_static(f)).collect();
         if !few.iter().any(|f| *f == chosen) {
             few.push(chosen.clone().into());
         }
-        let pick = |name: SharedString| cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.pick_look(cx, |l| l.font = (name != theme::USUAL_FONT).then(|| name.to_string())));
+        let pick = |name: SharedString| cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.change_look(|l| l.font = (name != theme::USUAL_FONT).then(|| name.to_string()), cx));
         let chips: Vec<_> = few.into_iter().enumerate().map(|(i, name)| chip(("font", i), name.clone(), *name == *chosen).font_family(name.clone()).on_click(pick(name))).collect();
         let open = self.look_page.all_fonts;
         let more = chip("font-more", if open { "Fewer fonts" } else { "More fonts" }.into(), false).debug_selector(|| "font-more".into()).on_click(cx.listener(|this, _, _, cx| {
@@ -447,7 +504,7 @@ impl Shell {
                                 .hot(theme::haze())
                                 .font_family(name.clone())
                                 .child(label(name, 15., FontWeight::NORMAL, if on { theme::accent() } else { theme::text() }).truncate())
-                                .on_click(cx.listener(move |this, _, _, cx| this.pick_look(cx, |l| l.font = (picked != theme::USUAL_FONT).then(|| picked.to_string()))))
+                                .on_click(cx.listener(move |this, _, _, cx| this.change_look(|l| l.font = (picked != theme::USUAL_FONT).then(|| picked.to_string()), cx)))
                         })
                         .collect::<Vec<_>>()
                 }),
@@ -455,34 +512,7 @@ impl Shell {
             .h(px(FONT_ROW * FONTS_SHOWN as f32));
             div().debug_selector(|| "all-fonts".into()).occlude().p(px(6.)).rounded(px(18.)).bg(theme::well()).child(list)
         });
-        div().flex().flex_col().gap(px(12.)).pt(px(6.)).pb(px(8.)).child(div().flex().flex_wrap().gap(px(8.)).children(chips).child(more)).children(list).into_any_element()
-    }
-
-    pub(super) fn look_tab(&mut self, p: &Prefs, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let look = &p.look;
-        let mut ground = vec![self.backdrops(look, cx)];
-        if let (Backdrop::Picture, Some(kept)) = (look.backdrop, &look.picture) {
-            ground.push(self.picture_row(kept.name.clone(), cx));
-            ground.push(self.slide_row("look-dim", "Dim", f32::from(look.dim) / DIM_MOST, format!("{}%", look.dim), |p, to| p.look.dim = (to * DIM_MOST).round() as u8, cx));
-            ground.push(self.slide_row("look-blur", "Blur", f32::from(look.blur) / BLUR_MOST, look.blur.to_string(), |p, to| p.look.blur = (to * BLUR_MOST).round() as u8, cx));
-        }
-        let can_move = match look.backdrop {
-            Backdrop::Plain => false,
-            Backdrop::Picture => look.picture.as_ref().is_some_and(|p| p.moves),
-            _ => true,
-        };
-        if can_move {
-            ground.push(self.switch_row("look-moving", "Animated background", look.moving, |p| p.look.moving = !p.look.moving, cx));
-        }
-        let size = |sizes: &[u16], now: u16| sizes.iter().map(|&s| (SharedString::from(format!("{s}%")), s == now, s)).collect::<Vec<_>>();
-        let letters = size(&TEXT_SIZES, look.text());
-        let zoom = size(&ZOOMS, p.zoom());
-        let words = [
-            self.fonts(look, cx),
-            self.pick_row("look-text", "Text size", letters, |p, s| p.look.text_pct = s, cx),
-            self.pick_row("set-zoom", "App size", zoom, |p, s| p.zoom_pct = s, cx),
-        ];
-        vec![group("Theme", [self.themes(look, cx)]), group("Background", ground), group("Text and size", words)]
+        div().flex().flex_col().gap(px(12.)).pb(px(14.)).child(row("Font", "").mb(px(-12.))).child(div().flex().flex_wrap().gap(px(8.)).children(chips).child(more)).children(list).into_any_element()
     }
 }
 

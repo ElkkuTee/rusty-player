@@ -37,7 +37,7 @@ fn pick_row(id: impl Into<gpui::ElementId>, cover: gpui::AnyElement, name: Strin
 impl Shell {
     pub(super) fn add_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = self.model.read(cx);
-        let open = m.add_open && self.lib_open;
+        let open = m.add_open && (self.lib_open || super::layouts::floats());
         let track = m.playback.uri().map(str::to_owned);
         let saved = m.playback.saved.unwrap_or(false);
         let query = self.add_search.read(cx).text().to_lowercase();
@@ -110,7 +110,7 @@ impl Shell {
             "add-liked",
             div()
                 .size(px(40.))
-                .rounded(px(8.))
+                .rounded(px(theme::corner(40.)))
                 .bg(theme::accent())
                 .flex()
                 .items_center()
@@ -138,7 +138,7 @@ impl Shell {
             .child(liked)
             .children(rows.into_iter().enumerate().map(|(i, (cover, c, on))| {
                 let t = track.clone();
-                pick_row(("add-pl", i), art(cover, px(40.), px(8.)), c.name.clone(), on).on_click(cx.listener(move |this, _, _, cx| {
+                pick_row(("add-pl", i), art(cover, px(40.), false), c.name.clone(), on).on_click(cx.listener(move |this, _, _, cx| {
                     let Some(t) = t.clone() else { return };
                     this.model.update(cx, |m, cx| {
                         m.toggle_in_playlist(&c.uri, &c.name, &t);

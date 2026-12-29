@@ -1,13 +1,12 @@
 use std::time::{Duration, Instant};
 
 use gpui::Context;
-use rand::seq::IteratorRandom as _;
 
 use super::{Model, now_ms};
-use crate::backend::Request;
-use crate::player::{Command, Entity, Health, Repeat};
-use crate::start::Order;
-use crate::web_api::library::Track;
+use engine::backend::Request;
+use engine::player::{Command, Entity, Health, Repeat};
+use engine::start::Order;
+use engine::web_api::library::Track;
 
 const LIST: usize = 100;
 /// Fewer songs than this are skipped one by one.
@@ -41,20 +40,12 @@ pub(super) struct Radio {
     asked: Instant,
 }
 
-/// The songs around the clicked one. With shuffle on they come from the whole list, so it is not always the same few.
-fn list_around(tracks: &[Track], track: &str, shuffle: bool) -> Vec<String> {
+/// The songs around the clicked one.
+fn list_around(tracks: &[Track], track: &str) -> Vec<String> {
     let uris: Vec<&String> = tracks.iter().map(|t| &t.uri).filter(|u| !u.is_empty() && !u.starts_with("spotify:local:")).collect();
-    let at = uris.iter().position(|u| *u == track);
-    let picked: Vec<usize> = if shuffle {
-        let mut picked = (0..uris.len()).filter(|&i| Some(i) != at).choose_multiple(&mut rand::rng(), LIST - 1);
-        picked.extend(at);
-        picked.sort_unstable();
-        picked
-    } else {
-        let first = at.unwrap_or(0).saturating_sub(BEFORE).min(uris.len().saturating_sub(LIST));
-        (first..uris.len().min(first + LIST)).collect()
-    };
-    picked.into_iter().map(|i| uris[i].clone()).collect()
+    let at = uris.iter().position(|u| *u == track).unwrap_or(0);
+    let first = at.saturating_sub(BEFORE).min(uris.len().saturating_sub(LIST));
+    uris.into_iter().skip(first).take(LIST).cloned().collect()
 }
 
 impl Model {
@@ -71,14 +62,14 @@ impl Model {
         !self.plays_elsewhere() && matches!(self.playback.health, Health::NotInstalled | Health::Expired | Health::NoKey)
     }
 
-    pub(super) fn order(&mut self, context: Option<String>, mut uris: Vec<String>, track: String) {
-        if uris.is_empty()
-            && let Some(page) = self.pages.values().find(|p| Some(&p.header.uri) == context.as_ref())
+    pub(super) fn send_order(&mut self, mut order: Order) {
+        if order.uris.is_empty()
+            && let Some(page) = self.pages.values().find(|p| Some(&p.header.uri) == order.context.as_ref())
         {
-            uris = list_around(&page.tracks, &track, self.playback.shuffle);
+            order.uris = list_around(&page.tracks, &order.track);
         }
         self.orders += 1;
-        let order = Order { id: self.orders, context, uris, track, here: self.remote.as_ref().is_none_or(|r| crate::MOBILE && self.playback.is_this_device(&r.device)) };
+        (order.id, order.here) = (self.orders, self.remote.as_ref().is_none_or(|r| engine::MOBILE && self.playback.is_this_device(&r.device)));
         self.skipping = None;
         self.starting = (order.here && !order.track.is_empty()).then(|| Starting {
             name: self.known_track(&order.track).map(|t| t.name),
@@ -93,7 +84,7 @@ impl Model {
 
     /// The player on Android needs a moment for each skip. So a song further down starts like one that is tapped in its list.
     pub(super) fn starts_far(&mut self, index: usize) -> bool {
-        if !crate::mobile() || index < FAR || self.plays_files() || self.jam_live() {
+        if !engine::mobile() || index < FAR || self.plays_files() || self.jam_live() {
             return false;
         }
         let Some(song) = self.playback.upcoming.get(index).map(|q| q.item.uri.clone()) else { return false };
@@ -104,12 +95,15 @@ impl Model {
 
     pub(super) fn ask_radio(&mut self, track: String, sign_in: bool) {
         self.radio_for = Some(Radio { track: track.clone(), asked: Instant::now() });
-        self.jam_do(crate::jam::worker::Action::Radio(track, sign_in));
+        self.jam_do(engine::jam::worker::Action::Radio(track, sign_in));
     }
 
     /// Soloist goes on with similar songs by itself. The player on Android just stops, so the same artist goes on there.
     pub(super) fn list_ended(&mut self, song: Entity, cx: &mut Context<Self>) {
         if self.plays_files() || self.jam_live() || self.starting.is_some() {
+            return;
+        }
+        if self.skip_in_mix() {
             return;
         }
         let artist = song.decorations.creators.into_iter().find_map(|c| c.entity);
@@ -137,7 +131,7 @@ impl Model {
         if let Some(s) = self.starting.as_mut().filter(|s| s.order.id == id) {
             s.accepted = Some(Instant::now());
         }
-        if crate::MOBILE {
+        if engine::MOBILE {
             self.request(Request::LookRemote);
         }
         self.see_start();
@@ -175,6 +169,7 @@ impl Model {
         self.radio_for = None;
         self.ended = None;
         self.waiting = None;
+        self.tuning = None;
     }
 
     pub(super) fn skip(&mut self, times: usize) {
@@ -190,7 +185,9 @@ impl Model {
     pub fn skip_prev(&mut self) {
         self.forget_start();
         self.skipping = None;
-        self.send([Command::SkipPrev]);
+        if !self.back_in_mix() {
+            self.send([Command::SkipPrev]);
+        }
     }
 
     pub fn watch_controls(&mut self, cx: &mut Context<Self>) {
@@ -201,6 +198,7 @@ impl Model {
         }
         self.watch_start(now, cx);
         self.watch_skip(now, cx);
+        self.watch_mix(cx);
     }
 
     fn watch_start(&mut self, now: Instant, cx: &mut Context<Self>) {
@@ -229,7 +227,7 @@ impl Model {
             self.send([Command::GetState, Command::GetQueue { limit: Some(10) }]);
         } else if waited >= SKIPS_WITHIN {
             self.skipping = None;
-            if self.playback.upcoming.is_empty() {
+            if self.next_up().is_empty() {
                 self.show_notice(NO_NEXT.into(), cx);
             } else if self.playback.repeat != Repeat::Track {
                 self.send([Command::SkipNext]);
@@ -265,10 +263,10 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::Msg;
-    use crate::player::soloist::Update;
-    use crate::player::{Decorations, Event, Identity, QueueEntry};
-    use crate::web_api::library::PageData;
+    use engine::backend::Msg;
+    use engine::player::soloist::Update;
+    use engine::player::{Decorations, Event, Identity, QueueEntry};
+    use engine::web_api::library::PageData;
     use gpui::AppContext;
 
     const SOON: Duration = Duration::from_secs(30);
@@ -293,7 +291,7 @@ mod tests {
             m.playback.item = Some(song("t:old", "Old"));
             let mut page = PageData { tracks: tracks(300), complete: true, ..Default::default() };
             page.header.uri = "spotify:user:me:collection".into();
-            m.pages.insert(crate::nav::Route::Liked, page);
+            m.pages.insert(engine::nav::Route::Liked, page);
             m
         });
         (model, rx)
@@ -310,13 +308,10 @@ mod tests {
     #[test]
     fn the_list_holds_the_song_and_what_comes_after() {
         let all = tracks(300);
-        let list = list_around(&all, "t:50", false);
+        let list = list_around(&all, "t:50");
         assert_eq!((list.len(), list[0].as_str(), list[99].as_str()), (100, "t:30", "t:129"));
-        assert_eq!(list_around(&all, "t:299", false)[99], "t:299");
-        assert_eq!(list_around(&all[..3], "t:1", false), ["t:0", "t:1", "t:2"]);
-        let mixed = list_around(&all, "t:50", true);
-        assert!(mixed.len() == 100 && mixed.contains(&"t:50".to_owned()));
-        assert!(mixed.iter().any(|u| u[2..].parse::<usize>().unwrap() > 150), "shuffle reaches the whole list");
+        assert_eq!(list_around(&all, "t:299")[99], "t:299");
+        assert_eq!(list_around(&all[..3], "t:1"), ["t:0", "t:1", "t:2"]);
     }
 
     #[gpui::test]
@@ -359,7 +354,7 @@ mod tests {
         let (model, rx) = model(cx);
         model.update(cx, |m, cx| {
             let known = Track { uri: "spotify:track:7".into(), name: "Song 7".into(), ..Default::default() };
-            m.pages.get_mut(&crate::nav::Route::Liked).unwrap().tracks.push(known);
+            m.pages.get_mut(&engine::nav::Route::Liked).unwrap().tracks.push(known);
             m.play_in(Some("spotify:user:me:collection".into()), Vec::new(), "spotify:track:7".into());
             let id = orders(&rx).remove(0).id;
             m.handle(Msg::Started(id), cx);
@@ -417,7 +412,7 @@ mod tests {
             m.playback.upcoming = next(8);
             m.skip_to(5);
             assert_eq!(commands(&rx), vec![Command::SkipNext; 6], "a computer skips there");
-            crate::PRETEND.set(Some((411., 891.)));
+            engine::PRETEND.set(Some((411., 891.)));
             m.playback.upcoming = next(8);
             m.skip_to(1);
             assert_eq!(commands(&rx), vec![Command::SkipNext; 2]);
@@ -426,7 +421,7 @@ mod tests {
             let sent = orders(&rx);
             assert!(sent.len() == 1 && sent[0].track == "t:6" && sent[0].uris.len() == 9);
             assert_eq!(m.playback.upcoming.len(), 2);
-            crate::PRETEND.set(None);
+            engine::PRETEND.set(None);
         });
     }
 
@@ -435,7 +430,7 @@ mod tests {
         let (model, rx) = model(cx);
         let artist = Entity { uri: "a:1".into(), ..Default::default() };
         let mut song = Entity { uri: "t:old".into(), ..Default::default() };
-        song.decorations.creators = vec![crate::player::Related { entity: Some(artist), ..Default::default() }];
+        song.decorations.creators = vec![engine::player::Related { entity: Some(artist), ..Default::default() }];
         model.update(cx, |m, cx| {
             m.handle(Msg::ListEnded(song.clone()), cx);
             m.handle(Msg::MoreSongs("t:old".into(), vec!["t:1".into(), "t:2".into()]), cx);
@@ -472,9 +467,9 @@ mod tests {
     #[gpui::test]
     fn old_news_from_another_device_does_not_take_the_controls(cx: &mut gpui::TestAppContext) {
         let (model, rx) = model(cx);
-        let phone = || crate::web_api::player::Remote {
+        let phone = || engine::web_api::player::Remote {
             device: "Phone".into(),
-            status: crate::player::Status::Paused,
+            status: engine::player::Status::Paused,
             item: Some(song("t:phone", "Phone song")),
             position: Default::default(),
             volume: None,

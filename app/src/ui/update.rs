@@ -1,20 +1,12 @@
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*};
 
-use super::settings::{group, row};
 use super::shell::Shell;
 use super::zoom::px;
 use super::{Model, icon, label, theme, tip};
-use crate::backend::{Msg, Request};
-use crate::store::Prefs;
-use crate::update::Found;
+use engine::backend::{Msg, Request};
+use engine::update::Found;
 
 const NOW: &str = env!("CARGO_PKG_VERSION");
-const HOW: &str = if crate::MOBILE {
-    "New versions then download by themselves, and Android asks before it installs them."
-} else {
-    "New versions then download by themselves and start the next time you open the app. Your settings and sign-ins stay."
-};
-
 #[derive(Default)]
 pub(super) enum State {
     #[default]
@@ -133,19 +125,16 @@ impl Shell {
         Some(button)
     }
 
-    pub(super) fn updates_group(&mut self, p: &Prefs, cx: &mut Context<Self>) -> AnyElement {
-        let (status, action): (SharedString, Option<SharedString>) = match &self.model.read(cx).update {
-            State::Unknown => (format!("Version {NOW}").into(), Some("Check now".into())),
-            State::Checking => ("Checking for a new version".into(), None),
-            State::Newest => (format!("{NOW} is the newest version").into(), Some("Check again".into())),
+    /// What is known about a newer version, with a button for the next step.
+    pub(super) fn update_control(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let (state, action): (SharedString, Option<SharedString>) = match &self.model.read(cx).update {
+            State::Unknown => (NOW.into(), Some("Check now".into())),
+            State::Checking => ("Checking…".into(), None),
+            State::Newest => (format!("{NOW} is the newest").into(), Some("Check again".into())),
             State::Unreachable => ("Could not reach GitHub".into(), Some("Try again".into())),
-            State::Found(found) => (format!("Version {} is available", found.version).into(), Some("Update now".into())),
-            State::Getting { found, done, .. } => (format!("Downloading version {}", found.version).into(), Some(percent(*done))),
-            State::Ready(version) => if crate::MOBILE {
-                (format!("Version {version} is ready").into(), Some("Install".into()))
-            } else {
-                (format!("Version {version} is installed").into(), Some("Restart now".into()))
-            },
+            State::Found(found) => (format!("{} is out", found.version).into(), Some("Update now".into())),
+            State::Getting { found, done, .. } => (format!("Downloading {}", found.version).into(), Some(percent(*done))),
+            State::Ready(version) => (format!("{version} is ready").into(), Some(if engine::MOBILE { "Install" } else { "Restart now" }.into())),
         };
         let action = action.map(|text| {
             super::setup::quiet_button("set-update", text)
@@ -153,8 +142,7 @@ impl Shell {
                 .self_center()
                 .on_click(cx.listener(|this, _, _, cx| this.model.update(cx, Model::press_update)))
         });
-        let by_itself = self.switch_row("set-auto-update", "Update automatically", p.auto_update, |p| p.auto_update = !p.auto_update, cx);
-        let how = label(HOW, 13., FontWeight::NORMAL, theme::text_2()).pb(px(10.)).into_any_element();
-        group("Updates", [row(status).children(action).into_any_element(), by_itself, how])
+        let state = label(state, 14., FontWeight::MEDIUM, theme::soft()).min_w_0().text_right();
+        div().flex().items_center().justify_end().min_w_0().gap(px(14.)).child(state).children(action).into_any_element()
     }
 }

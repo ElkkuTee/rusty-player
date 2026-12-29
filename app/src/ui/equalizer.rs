@@ -12,8 +12,8 @@ use super::settings::Tab;
 use super::shell::Shell;
 use super::zoom::px;
 use super::{Model, label, theme};
-use crate::nav::Route;
-use crate::effects::{self, dsp::{BANDS, BARS, Curve, EQ_MAX, hz_word}};
+use engine::nav::Route;
+use engine::effects::{self, dsp::{BANDS, BARS, Curve, EQ_MAX, hz_word}};
 
 const PRESETS: [(&str, Curve); 6] = [
     ("Flat", [0.; 10]),
@@ -272,8 +272,7 @@ impl Shell {
                     }
                 }),
             );
-        super::settings::glass_card()
-            .px(px(super::settings::card_x()))
+        super::settings::card()
             .pt(px(10.))
             .pb(px(20.))
             .gap(px(14.))

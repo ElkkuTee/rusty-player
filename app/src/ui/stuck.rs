@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use gpui::Context;
 
 use super::{Model, now_ms};
-use crate::backend::Request;
-use crate::player::{Command, Event, Health, Status};
+use engine::backend::Request;
+use engine::player::{Command, Event, Health, Status};
 
 const TOO_LONG: Duration = Duration::from_secs(12);
 const ONE_RESTART_IN: Duration = Duration::from_secs(600);
@@ -102,9 +102,9 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::Msg;
-    use crate::player::Entity;
-    use crate::player::soloist::Update;
+    use engine::backend::Msg;
+    use engine::player::Entity;
+    use engine::player::soloist::Update;
     use gpui::AppContext;
 
     #[test]
@@ -153,7 +153,7 @@ mod tests {
             m.handle(Msg::Player(Update::Event(Event::VolumeChanged { volume: 40. })), cx);
             m.handle(signed_in(), cx);
             assert!(matches!(rx.try_recv(), Ok(Request::Player(Command::SetVolume { volume: 13 }))), "it is as loud as before");
-            let Ok(Request::PlayIn(crate::start::Order { context, uris, track, .. })) = rx.try_recv() else { panic!("the song was not started again") };
+            let Ok(Request::PlayIn(engine::start::Order { context, uris, track, .. })) = rx.try_recv() else { panic!("the song was not started again") };
             assert_eq!((context.as_deref(), uris.len(), track.as_str()), (Some("spotify:playlist:p"), 0, "spotify:track:a"));
             m.handle(signed_in(), cx);
             assert!(rx.try_recv().is_err(), "it starts once");
@@ -164,13 +164,13 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let model = cx.new(|_| Model::new(tx));
         model.update(cx, |m, cx| {
-            let state = include_str!("../../tests/fixtures/playback_state.json");
+            let state = include_str!("../../../engine/tests/fixtures/playback_state.json");
             m.handle(Msg::Player(Update::Health(Health::Running)), cx);
             m.handle(Msg::Player(Update::Event(serde_json::from_str(state).unwrap())), cx);
             m.playback.context = Some(Entity { uri: "spotify:album:x".into(), ..Default::default() });
             (m.playback.is_active, m.playback.status) = (true, status);
-            m.playback.position = crate::player::Position { position_ms: ms, timestamp_ms: now_ms(), speed: 0. };
-            m.playback.upcoming = vec![crate::player::QueueEntry {
+            m.playback.position = engine::player::Position { position_ms: ms, timestamp_ms: now_ms(), speed: 0. };
+            m.playback.upcoming = vec![engine::player::QueueEntry {
                 uid: String::new(),
                 source: String::new(),
                 item: Entity { uri: "spotify:track:next".into(), ..Default::default() },

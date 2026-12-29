@@ -228,7 +228,7 @@ pub fn bar(of: impl Scrolls, held: Rc<Cell<Option<Pixels>>>) -> gpui::Canvas<gpu
         |b, window, _| window.insert_hitbox(b, HitboxBehavior::Normal),
         move |b, hitbox, window, _| {
             // A finger scrolls the page itself.
-            if crate::mobile() {
+            if engine::mobile() {
                 return super::touch::seen("page", point(Pixels::ZERO, of.at()));
             }
             let (tall, max) = (b.size.height, of.max());

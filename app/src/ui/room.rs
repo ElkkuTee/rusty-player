@@ -10,8 +10,6 @@ use super::zoom::unpx;
 const PHONE_W: f32 = 600.;
 /// A phone on its side is wide, but too low for the rail and the big player.
 const LOW: f32 = 480.;
-const STRIP: f32 = 56.;
-const PLAYER: f32 = 112.;
 const EDGE: f32 = 12.;
 pub(super) const NAV_H: f32 = 60.;
 pub(super) const MINI_H: f32 = 64.;
@@ -35,7 +33,7 @@ pub(super) struct Room {
     pub tall: f32,
 }
 
-const DESKTOP: Room = Room { phone: false, side_by_side: false, covered: (0., 0., 0., 0.), keys: 0., low: 0., top: STRIP, floor: PLAYER, page_x: 24., wide: 0., tall: 0. };
+const DESKTOP: Room = Room { phone: false, side_by_side: false, covered: (0., 0., 0., 0.), keys: 0., low: 0., top: 0., floor: 0., page_x: 24., wide: 0., tall: 0. };
 
 thread_local! {
     static NOW: Cell<Room> = const { Cell::new(DESKTOP) };
@@ -44,12 +42,12 @@ thread_local! {
 fn fit(wide: f32, tall: f32, covered: (f32, f32, f32, f32), keys: f32, song: bool, mobile: bool) -> Room {
     let (above, _, below, _) = covered;
     if !mobile {
-        return DESKTOP;
+        return Room { wide, tall, ..DESKTOP };
     }
     let side_by_side = wide >= PHONE_W && tall < LOW;
     let above_keys = below.max(keys);
     if wide >= PHONE_W && !side_by_side {
-        return Room { covered, keys, low: above_keys, top: STRIP + above, floor: PLAYER + above_keys, wide, tall, ..DESKTOP };
+        return Room { covered, keys, low: above_keys, wide, tall, ..DESKTOP };
     }
     let phone = Room { phone: true, side_by_side, covered, keys, low: above_keys, top: above + EDGE, floor: 0., page_x: 16., wide, tall };
     if side_by_side {
@@ -85,6 +83,11 @@ pub(super) fn measure(window: &Window, song: bool, mobile: bool) -> Room {
     let room = fit(unpx(view.width), unpx(view.height), covered, keys, song, mobile);
     NOW.set(room);
     room
+}
+
+/// A layout decides how much room its pages have. What the system covers is outside of it.
+pub(super) fn frame(frame: &super::layouts::Frame) {
+    NOW.set(Room { top: frame.top, floor: frame.floor, page_x: frame.page_x, ..NOW.get() });
 }
 
 pub(super) fn now() -> Room {
@@ -125,7 +128,7 @@ mod tests {
         let lying = fit(891., 411., NONE, 0., true, true);
         assert!(lying.phone && lying.side_by_side);
         assert_eq!(lying.floor, 12. + MINI_H + 12.);
-        assert_eq!(fit(500., 400., NONE, 0., true, false), DESKTOP, "Windows never changes");
+        assert_eq!(fit(500., 400., NONE, 0., true, false), Room { wide: 500., tall: 400., ..DESKTOP }, "Windows never changes");
     }
 
     #[test]
@@ -134,7 +137,7 @@ mod tests {
         assert_eq!(bare.top, 42.);
         assert_eq!(bare.floor, 20. + 12. + NAV_H + 12.);
         assert_eq!(song.floor, bare.floor + MINI_H + NAV_GAP);
-        assert_eq!(fit(1280., 800., (24., 0., 16., 0.), 0., true, true).top, STRIP + 24.);
+        assert_eq!(fit(1280., 800., (24., 0., 16., 0.), 0., true, true).covered.0, 24., "a tablet keeps clear of it on every side");
     }
 
     #[test]
@@ -147,6 +150,6 @@ mod tests {
         assert_eq!(fit(411., 891., system, 12., true, true), Room { keys: 12., ..without }, "while it still slides behind the system's buttons");
         let (lying, typing) = (fit(891., 411., system, 0., true, true), fit(891., 411., system, 250., true, true));
         assert_eq!((typing.low, typing.floor), (lying.low, 262.), "on its side only the page makes room");
-        assert_eq!(fit(1280., 800., system, 300., true, true).floor, PLAYER + 300.);
+        assert_eq!(fit(1280., 800., system, 300., true, true).low, 300.);
     }
 }

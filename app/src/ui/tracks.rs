@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::web_api::library::Track;
+use engine::web_api::library::Track;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SortKey {
@@ -71,7 +71,7 @@ pub fn view(tracks: &[Track], sort: Sort, filter: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::web_api::library::Named;
+    use engine::web_api::library::Named;
 
     fn t(name: &str, artist: &str, album: &str, ms: u64) -> Track {
         Track {

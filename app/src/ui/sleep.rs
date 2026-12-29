@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Task, deferred, div, prelude::*};
 
-use super::player_bar::PlayerBar;
+use super::player_bar::{Open, PlayerBar};
 use super::zoom::px;
 use super::{Model, icon, label, now_ms, theme};
 use super::touch::Hot as _;
@@ -196,7 +196,7 @@ impl PlayerBar {
             .hot(theme::key())
             .child(label(name, 14., FontWeight::MEDIUM, theme::text()))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.sleep_open = false;
+                this.open = None;
                 this.model.update(cx, |m, cx| {
                     act(m, cx);
                     cx.notify();
@@ -240,8 +240,8 @@ impl PlayerBar {
     pub(super) fn sleep_button(&mut self, roomy: bool, cx: &mut Context<Self>) -> gpui::Div {
         let left = self.model.read(cx).sleep_left(cx.background_executor().now());
         let on = left.is_some();
-        let phone = super::room::phone();
-        let ink = if on || self.sleep_open { theme::accent() } else if phone { theme::soft() } else { theme::text_2() };
+        let (phone, open) = (super::room::phone(), self.open == Some(Open::Sleep));
+        let ink = if on || open { theme::accent() } else if phone { theme::soft() } else { theme::text_2() };
         let tip = left.as_ref().map_or("Sleep timer".to_owned(), |l| if l == "This song" { "Stops after this song".to_owned() } else { format!("Stops in {l}") });
         let wide = if phone { 48. } else { 32. };
         let button = div()
@@ -260,14 +260,9 @@ impl PlayerBar {
             .hot(theme::haze())
             .child(icon("moon", if phone { 20. } else { 18. }, ink))
             .children(left.filter(|_| roomy).map(|l| label(l, 12., FontWeight::SEMIBOLD, theme::accent()).flex_none()))
-            .when(!self.sleep_open, |d| d.tooltip(super::tip(tip)))
-            .on_click(cx.listener(|this, e, _, cx| {
-                if !this.model.update(cx, |m, _| m.just_dismissed(e)) {
-                    this.sleep_open = !this.sleep_open;
-                    cx.notify();
-                }
-            }));
-        let card = self.sleep_open.then(|| {
+            .when(!open, |d| d.tooltip(super::tip(tip)))
+            .on_click(cx.listener(|this, e, _, cx| this.toggle_open(Open::Sleep, e, cx)));
+        let card = open.then(|| {
             let mut rows: Vec<AnyElement> = MINUTES.iter().enumerate().map(|(i, &m)| self.sleep_row(i, format!("{m} minutes"), cx, move |model, cx| model.sleep_in(Duration::from_secs(m * 60), cx))).collect();
             rows.push(self.own_time_row(cx));
             rows.push(self.sleep_row(10, "End of this song".into(), cx, |m, cx| m.sleep_after_song(cx)));
@@ -283,11 +278,7 @@ impl PlayerBar {
                 .flex_col()
                 .child(label("Stop the music after", 13., FontWeight::BOLD, theme::text_2()).px(px(12.)).pt(px(6.)).pb(px(6.)))
                 .children(rows)
-                .on_mouse_down_out(cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                    this.sleep_open = false;
-                    this.model.update(cx, |m, _| m.dismiss_at(e.position));
-                    cx.notify();
-                }));
+                .on_mouse_down_out(cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| this.close_open(e.position, cx)));
             deferred(div().absolute().bottom(px(if phone { 58. } else { 52. })).right(px(if phone { 0. } else { -70. })).child(super::menu::reveal(card, "sleep-in", 8.))).with_priority(1)
         });
         div().relative().flex_none().child(button).children(card)

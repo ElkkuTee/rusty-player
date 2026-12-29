@@ -3,8 +3,8 @@ use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, 
 use super::shell::Shell;
 use super::zoom::px;
 use super::{Model, label, theme};
-use crate::backend::{OnPhone, Request};
-use crate::player::Health;
+use engine::backend::{OnPhone, Request};
+use engine::player::Health;
 
 const STALE: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -15,9 +15,9 @@ pub(super) struct Waiting {
     track: String,
 }
 
-const HOW: &str = "Open your normal Spotify, click the devices icon near the volume and pick Rusty Player. You only do this once.";
+const HOW: &str = "Try again in Settings > Account, or sign in there again.";
 
-const OTHER_ACCOUNT: &str = "Rusty Player is connected to a different Spotify account than your library. Open Spotify on the same account as your library, click the devices icon near the volume and pick Rusty Player.";
+const OTHER_ACCOUNT: &str = "The player uses another Spotify account than your library. Sign in again in Settings > Account.";
 
 impl Model {
     pub(super) fn player_signed_out(&self) -> bool {
@@ -43,7 +43,7 @@ impl Model {
             return;
         }
         if self.needs_setup() {
-            self.show_notice("The player needs your help first. Look at Settings > Connection".into(), cx);
+            self.show_notice("The player needs your help first. Look at Settings > Account".into(), cx);
         } else if self.waiting.is_some() && self.playback.other_account {
             self.show_notice(OTHER_ACCOUNT.into(), cx);
         } else if self.waiting.is_some() {
@@ -73,23 +73,27 @@ impl Model {
     }
 
     /// What the row in the settings says, whether that is good news, and whether trying again can help.
-    fn player_state(&self) -> (String, bool, bool) {
-        if !crate::mobile() {
+    fn player_state(&self) -> (String, bool, Option<Request>) {
+        if !engine::mobile() {
             let on = self.playback.logged_in == Some(true);
-            let retry = self.playback.logged_in == Some(false) && self.playback.pairing_ended && !self.playback.other_account;
+            let failed = self.playback.logged_in == Some(false) && self.playback.pairing_ended;
+            let retry = match self.playback.other_account || failed && self.setup.tried_again {
+                true => Some(Request::PlayerSignIn),
+                false => failed.then_some(Request::PairPlayer),
+            };
             return (self.login_state(), on, retry);
         }
         match self.on_phone {
-            OnPhone::Ready => ("Connected".into(), true, false),
-            OnPhone::Failed(why) => (why.into(), false, true),
-            OnPhone::Off if !self.signed_in() => ("Connects when you sign in".into(), false, false),
-            OnPhone::Off | OnPhone::Starting => ("Connecting".into(), false, false),
+            OnPhone::Ready => ("Connected".into(), true, None),
+            OnPhone::Failed(why) => (why.into(), false, Some(Request::PairPlayer)),
+            OnPhone::Off if !self.signed_in() => ("Connects when you sign in".into(), false, None),
+            OnPhone::Off | OnPhone::Starting => ("Connecting".into(), false, None),
         }
     }
 
     fn login_state(&self) -> String {
         match self.playback.logged_in {
-            Some(true) => "Signed in".into(),
+            Some(true) => "Connected".into(),
             _ if self.playback.other_account => OTHER_ACCOUNT.into(),
             Some(false) if self.playback.pairing_ended => self.login_trouble(),
             _ => "Connecting".into(),
@@ -100,20 +104,23 @@ impl Model {
 impl Shell {
     pub(super) fn player_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let (state, signed_in, retry) = self.model.read(cx).player_state();
-        super::settings::row("Player")
+        super::settings::row("Player", "")
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .justify_end()
                     .gap(px(8.))
                     .min_w_0()
                     .when(signed_in, |d| d.child(super::icon("check", 16., theme::accent())))
-                    .child(label(state, 14., FontWeight::MEDIUM, if signed_in { theme::accent() } else { theme::soft() }).min_w_0()),
+                    .child(label(state, 14., FontWeight::SEMIBOLD, if signed_in { theme::accent() } else { theme::soft() }).min_w_0()),
             )
-            .children(retry.then(|| {
-                super::setup::button("player-login", "Try again", false).flex_none().self_center().on_click(cx.listener(|this, _, _, cx| {
+            .children(retry.map(|how| {
+                let text = if matches!(how, Request::PlayerSignIn) { "Sign in again" } else { "Try again" };
+                super::setup::button("player-login", text, false).debug_selector(|| "player-login".into()).flex_none().self_center().on_click(cx.listener(move |this, _, _, cx| {
                     this.model.update(cx, |m, cx| {
-                        m.card_action(Request::PairPlayer);
+                        m.setup.tried_again = true;
+                        m.card_action(how.clone());
                         cx.notify();
                     });
                 }))
@@ -125,9 +132,9 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::Msg;
-    use crate::player::Event;
-    use crate::player::soloist::Update;
+    use engine::backend::Msg;
+    use engine::player::Event;
+    use engine::player::soloist::Update;
 
     fn login(logged_in: bool) -> Msg {
         Msg::Player(Update::Event(Event::AuthState { logged_in, is_active: false, device_name: String::new() }))
@@ -156,18 +163,22 @@ mod tests {
 
     #[gpui::test]
     fn a_phone_says_how_its_own_player_does(cx: &mut gpui::TestAppContext) {
-        crate::PRETEND.set(Some((411., 891.)));
+        engine::PRETEND.set(Some((411., 891.)));
         let (tx, _rx) = async_channel::unbounded();
         let model = cx.new(|_| Model::new(tx));
         model.update(cx, |m, cx| {
-            assert_eq!(m.player_state(), ("Connects when you sign in".into(), false, false));
+            let state = |m: &Model| {
+                let (says, on, retry) = m.player_state();
+                (says, on, retry.is_some())
+            };
+            assert_eq!(state(m), ("Connects when you sign in".into(), false, false));
             m.handle(Msg::Auth { signed_in: true, error: None }, cx);
             m.handle(Msg::OnPhone(OnPhone::Starting), cx);
-            assert_eq!(m.player_state(), ("Connecting".into(), false, false));
+            assert_eq!(state(m), ("Connecting".into(), false, false));
             m.handle(Msg::OnPhone(OnPhone::Ready), cx);
-            assert_eq!(m.player_state(), ("Connected".into(), true, false));
+            assert_eq!(state(m), ("Connected".into(), true, false));
             m.handle(Msg::OnPhone(OnPhone::Failed("No internet")), cx);
-            assert_eq!(m.player_state(), ("No internet".into(), false, true), "and offers another try");
+            assert_eq!(state(m), ("No internet".into(), false, true), "and offers another try");
         });
     }
 
@@ -183,6 +194,25 @@ mod tests {
             assert!(m.notice.as_ref().is_some_and(|n| n.contains("Wrong key")));
             assert!(m.waiting.is_none());
             assert!(m.login_state().starts_with(HOW));
+        });
+    }
+
+    #[gpui::test]
+    fn a_player_that_cannot_connect_offers_the_browser(cx: &mut gpui::TestAppContext) {
+        let (tx, _rx) = async_channel::unbounded();
+        let model = cx.new(|_| Model::new(tx));
+        model.update(cx, |m, cx| {
+            m.handle(Msg::Player(Update::Health(Health::Running)), cx);
+            m.handle(login(false), cx);
+            assert!(m.player_state().2.is_none(), "it is still trying by itself");
+            m.handle(Msg::Player(Update::PairingEnded(None)), cx);
+            assert!(matches!(m.player_state().2, Some(Request::PairPlayer)));
+            m.setup.tried_again = true;
+            assert!(matches!(m.player_state().2, Some(Request::PlayerSignIn)), "trying again did not help");
+            m.card_action(Request::PlayerSignIn);
+            assert!(m.player_state().2.is_none(), "the browser is open now");
+            m.handle(Msg::PlayerSignInFailed, cx);
+            assert!(m.player_state().2.is_some(), "and it can be opened again");
         });
     }
 
@@ -205,7 +235,7 @@ mod tests {
             m.handle(Msg::Player(Update::OtherAccount(false)), cx);
             m.handle(login(true), cx);
             assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|r| matches!(r, Request::PlayIn(_))), "the song starts after the switch");
-            assert_eq!(m.login_state(), "Signed in");
+            assert_eq!(m.login_state(), "Connected");
         });
     }
 }

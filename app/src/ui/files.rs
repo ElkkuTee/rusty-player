@@ -7,11 +7,11 @@ use super::pages::{page, round_button};
 use super::shell::Shell;
 use super::zoom::px;
 use super::{Model, icon, label, now_ms, popup, theme};
-use crate::backend::Request;
-use crate::files::{self, Song};
-use crate::nav::Route;
-use crate::player::{Command, Event, Status};
-use crate::web_api::library::Track;
+use engine::backend::Request;
+use engine::files::{self, Song};
+use engine::nav::Route;
+use engine::player::{Command, Event, Status};
+use engine::web_api::library::Track;
 
 /// Spotify's player may still talk about its old song for a moment after a file took over.
 const OLD_NEWS: Duration = Duration::from_secs(3);
@@ -74,8 +74,10 @@ impl Model {
             return false;
         }
         let page = files::page(&self.files.list, context.unwrap_or(files::ALL));
-        let wanted: Vec<&str> = if uris.len() > 1 { uris.iter().map(String::as_str).collect() } else { page.tracks.iter().map(|t| t.uri.as_str()).collect() };
-        let songs: Vec<Song> = wanted.iter().filter_map(|u| self.files.list.iter().find(|s| s.uri == *u)).cloned().collect();
+        let list = (uris.len() < 2).then(|| context.unwrap_or(files::ALL).to_owned());
+        let tracks: Vec<Track> = if uris.len() > 1 { files::page(&files::pick(&self.files.list, uris), files::ALL).tracks } else { page.tracks };
+        let (order, first) = self.mix_files(list, &tracks, track);
+        let songs = files::pick(&self.files.list, &order);
         if songs.is_empty() {
             return true;
         }
@@ -87,9 +89,7 @@ impl Model {
             self.remote = None;
             self.playback.context = None;
             self.request(Request::Files(Command::SetVolume { volume: self.playback.volume }));
-            self.request(Request::Files(Command::SetShuffle { enabled: self.playback.shuffle }));
         }
-        let first = if track.is_empty() { songs[0].uri.clone() } else { track.to_owned() };
         self.request(Request::PlayFiles { songs, first });
         true
     }
@@ -100,6 +100,7 @@ impl Model {
             self.request(Request::Files(Command::Pause));
             self.playback.status = Status::Paused;
             self.playback.upcoming.clear();
+            self.mixing.mix = None;
         }
     }
 
@@ -114,6 +115,7 @@ impl Model {
         let (logged_in, is_active) = (self.playback.logged_in, self.playback.is_active);
         let changed = self.playback.apply(event);
         (self.playback.logged_in, self.playback.is_active) = (logged_in, is_active);
+        self.mix_moved();
         if changed {
             self.tell(popup::Say::Song);
         }
@@ -162,16 +164,17 @@ impl Model {
     }
 }
 
-pub(super) fn tile(size: f32, sign: f32, radius: f32) -> AnyElement {
+/// The sign of Your files, in the place where a list has its cover.
+pub(super) fn tile(size: f32) -> AnyElement {
     div()
         .size(px(size))
         .flex_none()
-        .rounded(px(radius))
-        .bg(theme::lilac())
+        .rounded(px(theme::corner(size)))
+        .bg(theme::raised())
         .flex()
         .items_center()
         .justify_center()
-        .child(icon("music", sign, theme::text()))
+        .child(icon("music", size * 0.42, theme::text()))
         .into_any_element()
 }
 
@@ -202,7 +205,7 @@ impl Shell {
             add.min_h(px(44.)).rounded(px(22.)).self_center()
         };
         let add = add.debug_selector(|| "files-add".into()).on_click(cx.listener(|this, _, _, cx| this.add_files(false, cx)));
-        let folder = (!crate::mobile() && !narrow).then(|| {
+        let folder = (!engine::mobile() && !narrow).then(|| {
             round_button("files-folder", "folder", theme::text()).tooltip(super::tip("Add a folder")).on_click(cx.listener(|this, _, _, cx| this.add_files(true, cx))).into_any_element()
         });
         [add.into_any_element()].into_iter().chain(folder).collect()
@@ -267,15 +270,15 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::Msg;
-    use crate::player::{PlaybackState, soloist::Update};
+    use engine::backend::Msg;
+    use engine::player::{PlaybackState, soloist::Update};
 
     fn song(name: &str) -> Song {
         Song { uri: format!("file:{name}"), name: name.into(), album: "Blue".into(), duration_ms: 60_000, ..Default::default() }
     }
 
     fn state(uri: &str, status: Status) -> Event {
-        let item = crate::player::Entity { uri: uri.into(), ..Default::default() };
+        let item = engine::player::Entity { uri: uri.into(), ..Default::default() };
         Event::PlaybackState(PlaybackState { status, item: Some(item), is_active: true, ..Default::default() })
     }
 

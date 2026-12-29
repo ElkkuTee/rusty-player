@@ -8,9 +8,9 @@ use super::shell::Shell;
 use super::touch::Hot as _;
 use super::zoom::px;
 use super::{Model, art, icon, label, theme};
-use crate::nav::Route;
-use crate::player::Repeat;
-use crate::state::fmt_time;
+use engine::nav::Route;
+use engine::player::Repeat;
+use engine::state::fmt_time;
 
 const EDGE: f32 = 12.;
 const PLAY: f32 = 64.;
@@ -131,7 +131,7 @@ impl PlayerBar {
             .items_center()
             .gap(px(12.))
             .on_click(cx.listener(|this, _, _, cx| this.act(cx, |m| m.show_side(super::SideTab::Playing))))
-            .child(art(cover, px(48.), px(14.)))
+            .child(art(cover, px(48.), false))
             .child(
                 div()
                     .flex_1()
@@ -179,12 +179,7 @@ impl PlayerBar {
                 .child(icon(if playing { "pause" } else { "play" }, 28., theme::on_accent()))
                 .on_click(cx.listener(|this, _, _, cx| this.act(cx, Model::toggle_play)))
         };
-        let shuffle = big("shuffle", "shuffle", 20., ink(p.shuffle)).on_click(cx.listener(|this, _, _, cx| {
-            this.act(cx, |m| {
-                let c = m.playback.toggle_shuffle();
-                m.send([c]);
-            })
-        }));
+        let shuffle = self.shuffle_button(48., "sheet-shuffle", cx);
         let prev = big("prev", "prev", 26., theme::text()).on_click(cx.listener(|this, _, _, cx| this.act(cx, |m| m.skip_prev())));
         let next = big("next", "next", 26., theme::text()).on_click(cx.listener(|this, _, _, cx| this.act(cx, Model::skip_next)));
         let repeat = big("repeat", if p.repeat == Repeat::Track { "repeat-one" } else { "repeat" }, 20., ink(p.repeat != Repeat::Off)).on_click(cx.listener(|this, _, _, cx| {
@@ -193,7 +188,7 @@ impl PlayerBar {
                 m.send(commands);
             })
         }));
-        let main = places([shuffle, prev, play, next, repeat].map(|b| Some(b.into_any_element())));
+        let main = places([shuffle.into_any_element(), prev.into_any_element(), play.into_any_element(), next.into_any_element(), repeat.into_any_element()].map(Some));
         let like = p.saved.zip(p.uri().map(str::to_owned)).filter(|_| p.signed_in == Some(true) && !files).map(|(saved, uri)| {
             big("like", if saved { "liked" } else { "like" }, 22., ink(saved)).on_click(cx.listener(move |this, _, _, cx| {
                 let uri = uri.clone();

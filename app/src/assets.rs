@@ -30,6 +30,8 @@ assets!(
     "icons/win-min.svg" => "icons/win-min.svg",
     "icons/win-max.svg" => "icons/win-max.svg",
     "icons/win-restore.svg" => "icons/win-restore.svg",
+    "icons/dots.svg" => "icons/dots.svg",
+    "icons/drift.svg" => "icons/drift.svg",
     "icons/win-close.svg" => "icons/win-close.svg",
     "icons/back.svg" => "icons/back.svg",
     "icons/forward.svg" => "icons/forward.svg",
@@ -76,7 +78,6 @@ assets!(
     "setup/client-id.png" => "setup/client-id.png",
     "setup/dashboard-key.png" => "setup/dashboard-key.png",
     "setup/player-key.png" => "setup/player-key.png",
-    "setup/pick-device.png" => "setup/pick-device.png",
 );
 
 pub struct Assets;

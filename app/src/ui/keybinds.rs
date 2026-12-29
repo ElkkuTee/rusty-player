@@ -7,8 +7,8 @@ use gpui::{AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, ParentEle
 use super::shell::Shell;
 use super::zoom::px;
 use super::{icon, label, theme};
-use crate::keybinds::{self, Act};
-use crate::store::Prefs;
+use engine::keybinds::{self, Act};
+use engine::store::Prefs;
 
 const SEEK_MS: f64 = 5000.;
 const VOLUME_STEP: i16 = 10;
@@ -155,7 +155,7 @@ impl Shell {
             self.stop_recording(cx);
             return;
         }
-        let Some(key) = keybinds::pressed(&ev.keystroke) else {
+        let Some(key) = pressed(&ev.keystroke) else {
             self.binds.problem = Some((act, "This key can't be used".into()));
             cx.notify();
             return;
@@ -196,7 +196,7 @@ impl Shell {
         let button = match key.filter(|_| !recording) {
             Some(key) => button.hover(|s| s.bg(theme::haze())).children(keybinds::caps(key).into_iter().map(cap)),
             None if recording => button.bg(theme::accent().opacity(0.14)).child(label("Press your keys", 13., FontWeight::SEMIBOLD, theme::accent())),
-            None => button.bg(theme::haze()).hover(|s| s.bg(theme::track())).child(label("Set keybind", 13., FontWeight::SEMIBOLD, theme::soft())),
+            None => button.bg(theme::haze()).hover(|s| s.bg(theme::track())).child(label("Set keys", 13., FontWeight::SEMIBOLD, theme::soft())),
         };
         let clear = div()
             .id(("keybind-clear", act as usize))
@@ -240,30 +240,9 @@ impl Shell {
             this.change_keybinds(cx, |p| p.keybinds_off = !p.keybinds_off);
         }));
         let rows: Vec<AnyElement> = Act::ALL.into_iter().map(|act| self.keybind_row(act, cx)).collect();
-        super::settings::glass_card()
-            .pt(px(20.))
-            .px(px(12.))
-            .pb(px(10.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(24.))
-                    .px(px(12.))
-                    .pb(px(14.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .min_w_0()
-                            .child(label("Global keybinds", 20., FontWeight::BOLD, theme::text()))
-                            .child(label("These work everywhere, even in a game or with the window closed to the tray.", 14., FontWeight::NORMAL, theme::soft())),
-                    )
-                    .child(switch),
-            )
-            .child(div().flex().flex_col().when(off, |d| d.opacity(0.45)).children(rows))
+        super::settings::card()
+            .child(super::settings::row("Global shortcuts", "They work everywhere, even in a game").child(switch))
+            .child(div().flex().flex_col().mx(px(-12.)).pb(px(6.)).when(off, |d| d.opacity(0.45)).children(rows))
             .into_any_element()
     }
 }
@@ -282,4 +261,15 @@ fn cap(text: String) -> AnyElement {
         .border_color(theme::shine())
         .child(label(text, 13., FontWeight::SEMIBOLD, theme::text()))
         .into_any_element()
+}
+
+#[cfg(target_os = "windows")]
+fn pressed(_: &gpui::Keystroke) -> Option<HotKey> {
+    keybinds::held()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn pressed(keys: &gpui::Keystroke) -> Option<HotKey> {
+    let m = &keys.modifiers;
+    keybinds::named(&keys.key, [m.control, m.alt, m.shift, m.platform])
 }

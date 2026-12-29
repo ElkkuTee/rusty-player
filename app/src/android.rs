@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context as _, Result};
+use engine::phone::{Phone, Showing};
 use gpui_mobile::android::jni;
 
 static FILES: OnceLock<PathBuf> = OnceLock::new();
@@ -39,13 +40,14 @@ fn android_main(app: android_activity::AndroidApp) {
     if let Some(dir) = app.internal_data_path() {
         let _ = FILES.set(dir);
     }
-    let _ = crate::http::provider().install_default();
+    engine::phone::set(ThisPhone);
+    let _ = engine::http::provider().install_default();
     jni::init_platform(&app);
     let Some(platform) = jni::shared_platform() else {
         log::error!("no platform");
         return;
     };
-    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::start(gpui::Application::with_platform(platform.into_rc()))));
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine::start(gpui::Application::with_platform(platform.into_rc()))));
     let _ = tell_java!(PLAYBACK, "quit", "()V", |_env| []);
     let _ = tell_java!(SIGN_IN, "quit", "()V", |_env| []);
     // Neither gpui nor its platform can start twice in one process, but Android would reuse it for the next opening.
@@ -53,6 +55,51 @@ fn android_main(app: android_activity::AndroidApp) {
         std::process::abort();
     }
     std::process::exit(0);
+}
+
+struct ThisPhone;
+
+impl Phone for ThisPhone {
+    fn files_dir(&self) -> Option<PathBuf> {
+        FILES.get().cloned()
+    }
+
+    fn open_browser(&self, url: &str) -> Result<()> {
+        open_browser(url)
+    }
+
+    fn stay_awake(&self) {
+        use ::jni::objects::JValue;
+        let _ = tell_java!(SIGN_IN, "start", "(Landroid/content/Context;)V", |env| [JValue::Object(&jni::activity(env)?)]);
+    }
+
+    fn may_sleep(&self) {
+        let _ = tell_java!(SIGN_IN, "done", "()V", |_env| []);
+    }
+
+    fn music(&self) -> Option<Vec<PathBuf>> {
+        music_on_phone()
+    }
+
+    fn show_playback(&self, song: Option<Showing>) {
+        show_playback(song);
+    }
+
+    fn start_web_player(&self, name: &str) {
+        start_web_player(name);
+    }
+
+    fn stop_web_player(&self) {
+        stop_web_player();
+    }
+
+    fn web_player_token(&self, token: &str) {
+        web_player_token(token);
+    }
+
+    fn run_in_web_player(&self, script: &str) {
+        run_in_web_player(script);
+    }
 }
 
 /// Android ships one Roboto file, which gpui only draws in its regular weight, so the others come along.
@@ -87,34 +134,9 @@ fn map(file: &File, from: usize, size: Option<usize>) -> Option<&'static [u8]> {
     (at != libc::MAP_FAILED).then(|| unsafe { std::slice::from_raw_parts(at.cast::<u8>().add(skipped), size) })
 }
 
-pub fn files_dir() -> Option<PathBuf> {
-    FILES.get().cloned()
-}
-
 pub fn open_browser(url: &str) -> Result<()> {
     gpui_mobile::packages::url_launcher::launch_url(url).ok().context("could not open the browser")?;
     Ok(())
-}
-
-/// While one of these exists, Android leaves the app awake and online behind the browser.
-pub struct Awake(());
-
-pub fn stay_awake() -> Awake {
-    use ::jni::objects::JValue;
-    let _ = tell_java!(SIGN_IN, "start", "(Landroid/content/Context;)V", |env| [JValue::Object(&jni::activity(env)?)]);
-    Awake(())
-}
-
-impl Drop for Awake {
-    fn drop(&mut self) {
-        let _ = tell_java!(SIGN_IN, "done", "()V", |_env| []);
-    }
-}
-
-/// An address that opens this app from the browser. Android names a process after its app.
-pub fn own_address() -> Option<String> {
-    let name = std::fs::read_to_string("/proc/self/cmdline").ok()?;
-    Some(format!("{}://open", name.split('\0').next()?))
 }
 
 /// Back with nothing left to close: the app steps aside and the music goes on.
@@ -197,7 +219,7 @@ pub fn ask_for_music() {
 }
 
 /// The music on this phone, or nothing when the app may not look.
-pub fn music_on_phone() -> Option<Vec<PathBuf>> {
+fn music_on_phone() -> Option<Vec<PathBuf>> {
     use ::jni::objects::JValue;
     if !may_read_music() {
         return None;
@@ -217,27 +239,7 @@ pub fn music_on_phone() -> Option<Vec<PathBuf>> {
     songs.inspect_err(|e| log::warn!("music on the phone: {e}")).ok().map(|s| s.lines().map(PathBuf::from).collect())
 }
 
-/// The song that is playing, for the lock screen and the notification.
-pub struct Showing<'a> {
-    pub title: &'a str,
-    pub artist: &'a str,
-    pub cover: Option<PathBuf>,
-    pub long_ms: u64,
-    pub at_ms: u64,
-    pub playing: bool,
-    /// Whether the hidden web player plays it.
-    pub web: bool,
-}
-
-type Pressed = Box<dyn Fn(crate::player::Command) + Send + Sync>;
-static PRESSED: OnceLock<Pressed> = OnceLock::new();
-
-/// `on` hears the buttons on the lock screen, in the notification and on headphones.
-pub fn on_pressed(on: impl Fn(crate::player::Command) + Send + Sync + 'static) {
-    let _ = PRESSED.set(Box::new(on));
-}
-
-pub fn show_playback(song: Option<Showing>) {
+fn show_playback(song: Option<Showing>) {
     use ::jni::objects::{JObject, JValue};
     let told = jni::with_env(|env| {
         let class = jni::find_app_class(env, PLAYBACK)?;
@@ -281,7 +283,7 @@ pub fn show_playback(song: Option<Showing>) {
 /// Called by Playback.java, which has the same numbers.
 #[unsafe(no_mangle)]
 extern "C" fn Java_io_github_elkkutee_rustyplayer_Playback_nativeAction(_: *mut std::ffi::c_void, _: *mut std::ffi::c_void, what: i32, value: i64) {
-    use crate::player::Command;
+    use engine::player::Command;
     let command = match what {
         0 => Command::Play { uri: None },
         1 => Command::Pause,
@@ -290,7 +292,7 @@ extern "C" fn Java_io_github_elkkutee_rustyplayer_Playback_nativeAction(_: *mut 
         4 => Command::Seek { position_ms: value.max(0) as u64 },
         _ => return,
     };
-    if crate::web_player::pressed(&command) {
+    if engine::web_player::pressed(&command) {
         return;
     }
     if let Some(on) = PRESSED.get() {
@@ -298,7 +300,7 @@ extern "C" fn Java_io_github_elkkutee_rustyplayer_Playback_nativeAction(_: *mut 
     }
 }
 
-pub fn start_web_player(name: &str) {
+fn start_web_player(name: &str) {
     use ::jni::objects::JValue;
     let _ = tell_java!(WEB_PLAYER, "start", "(Landroid/content/Context;Ljava/lang/String;)V", |env| [
         JValue::Object(&jni::activity(env)?),
@@ -306,16 +308,16 @@ pub fn start_web_player(name: &str) {
     ]);
 }
 
-pub fn stop_web_player() {
+fn stop_web_player() {
     let _ = tell_java!(WEB_PLAYER, "stop", "()V", |_env| []);
 }
 
-pub fn web_player_token(token: &str) {
+fn web_player_token(token: &str) {
     use ::jni::objects::JValue;
     let _ = tell_java!(WEB_PLAYER, "token", "(Ljava/lang/String;)V", |env| [JValue::Object(&env.new_string(token).map_err(|e| e.to_string())?.into())]);
 }
 
-pub fn run_in_web_player(script: &str) {
+fn run_in_web_player(script: &str) {
     use ::jni::objects::JValue;
     let _ = tell_java!(WEB_PLAYER, "run", "(Ljava/lang/String;)V", |env| [JValue::Object(&env.new_string(script).map_err(|e| e.to_string())?.into())]);
 }
@@ -329,22 +331,15 @@ extern "C" fn Java_io_github_elkkutee_rustyplayer_WebPlayer_nativeHeard(_: *mut 
         Ok((jni::get_string(env, &what), jni::get_string(env, &more)))
     });
     match said {
-        Ok((what, more)) => crate::web_player::heard(what, more),
+        Ok((what, more)) => engine::web_player::heard(what, more),
         Err(e) => log::warn!("web player: {e}"),
     }
-}
-
-/// Where a new version waits until Android installs it.
-pub fn update_file() -> Result<PathBuf> {
-    let dir = files_dir().context("no place for the update")?.join("update");
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir.join("Rusty-Player.apk"))
 }
 
 /// Android asks the person first, then closes this version and opens nothing by itself.
 pub fn install_update() -> Result<()> {
     use ::jni::objects::JValue;
-    let file = update_file()?;
+    let file = engine::phone::update_file()?;
     jni::with_env(|env| {
         let class = jni::find_app_class(env, "io.github.elkkutee.rustyplayer.Updater")?;
         let context = jni::activity(env)?;

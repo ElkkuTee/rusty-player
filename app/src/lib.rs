@@ -1,35 +1,11 @@
 #[cfg(target_os = "android")]
 mod android;
 mod assets;
-mod backend;
-mod cache;
-mod effects;
-mod files;
-#[expect(dead_code)]
-mod jam;
-mod http;
-mod keybinds;
-mod look;
-mod lyrics;
-mod nav;
-mod picks;
-mod player;
-mod queue;
-mod secrets;
-mod setup;
-mod state;
-mod start;
-mod store;
-mod system;
-mod tint;
 #[cfg_attr(target_os = "android", path = "tray/android.rs")]
 mod tray;
 mod ui;
-mod update;
-mod web_api;
-#[cfg(target_os = "android")]
-mod web_player;
 
+use engine::{backend, mobile, secrets, setup, system};
 use gpui::{App, Application, TitlebarOptions, WindowOptions, prelude::*, px, size};
 
 pub fn run() {
@@ -41,34 +17,6 @@ pub fn run() {
     }
     #[cfg(not(target_os = "android"))]
     start(gpui_platform::application());
-}
-
-/// Phones and tablets have one window, no tray and no global keybinds.
-pub(crate) const MOBILE: bool = cfg!(target_os = "android");
-
-/// Whether the screens are the ones for phones and tablets. A test build on a PC shows them too with `RUSTY_PLAYER_PHONE=411x891`.
-pub(crate) fn mobile() -> bool {
-    MOBILE || cfg!(debug_assertions) && pretend().is_some()
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static PRETEND: std::cell::Cell<Option<(f32, f32)>> = const { std::cell::Cell::new(None) };
-}
-
-#[cfg(test)]
-pub(crate) fn pretend() -> Option<(f32, f32)> {
-    PRETEND.get()
-}
-
-#[cfg(not(test))]
-pub(crate) fn pretend() -> Option<(f32, f32)> {
-    static ROOM: std::sync::OnceLock<Option<(f32, f32)>> = std::sync::OnceLock::new();
-    *ROOM.get_or_init(|| {
-        let room = std::env::var("RUSTY_PLAYER_PHONE").ok()?;
-        let (wide, tall) = room.split_once('x')?;
-        Some((wide.parse().ok()?, tall.parse().ok()?))
-    })
 }
 
 fn start(application: Application) {

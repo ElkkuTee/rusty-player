@@ -8,14 +8,14 @@ use gpui::{
 };
 
 use super::player_bar::PlayerBar;
-use super::side::Side;
+use super::side::{Part, Side};
 use super::text_input::{InputEvent, TextInput};
 use super::tracks::Sort;
-use super::{Model, art, icon, label, theme};
-use crate::backend::{Backend, Request};
-use crate::keybinds::Act;
-use crate::nav::Route;
-use crate::player::{Command, Health};
+use super::{Ask, Model, art, icon, label, theme};
+use engine::backend::{Backend, Request};
+use engine::keybinds::Act;
+use engine::nav::Route;
+use engine::player::{Command, Health};
 use super::menu::Menu;
 use super::setup::Door;
 use super::zoom::px;
@@ -25,8 +25,6 @@ pub(super) const GAP: f32 = 8.0;
 const BELOW_FIELD: f32 = 72.;
 pub(super) const EDGE: f32 = 12.;
 pub(super) const RAIL_W: f32 = 68.;
-const STRIP: f32 = 56.;
-const PLAYER_BOTTOM: f32 = 16.;
 const MAIN_LEAST: f32 = 500.;
 pub(super) const LIB_W: f32 = 320.0;
 pub(super) const SIDE_W: f32 = 336.0;
@@ -85,14 +83,14 @@ impl LibSort {
 
 actions!(
     shell,
-    [PlayPause, Next, Prev, VolumeUp, VolumeDown, Mute, ToggleShuffle, ToggleRepeat, LikeSong, FocusSearch, FindInPage, Back, Forward, GoHome, GoLiked, GoSettings, TogglePanel, ToggleQueue, GoEqualizer, ToggleOverlay, ToggleLibrary, ShowKeys, Dismiss]
+    [PlayPause, Next, Prev, VolumeUp, VolumeDown, Mute, ToggleShuffle, ToggleRepeat, LikeSong, FocusSearch, QuickSearch, FindInPage, Back, Forward, GoHome, GoLiked, GoSettings, TogglePanel, ToggleQueue, GoEqualizer, ToggleOverlay, ToggleLibrary, ShowKeys, Dismiss]
 );
 
 const CONTEXT: &str = "Shell";
-const MAC: bool = cfg!(target_os = "macos");
 const SPECTRUM_FRAME: Duration = Duration::from_millis(33);
 /// How often a phone looks whether the equalizer is open.
 const SPECTRUM_REST: Duration = Duration::from_millis(500);
+const BATTERY_LOOK: Duration = Duration::from_secs(20);
 
 pub fn bind_keys(cx: &mut gpui::App) {
     let free = Some("Shell && !TextInput && !Menu");
@@ -108,7 +106,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new(primary!("s"), ToggleShuffle, any),
         KeyBinding::new(primary!("r"), ToggleRepeat, any),
         KeyBinding::new("alt-shift-b", LikeSong, any),
-        KeyBinding::new(primary!("k"), FocusSearch, any),
+        KeyBinding::new(primary!("k"), QuickSearch, any),
         KeyBinding::new(primary!("l"), FocusSearch, any),
         KeyBinding::new(primary!("f"), FindInPage, any),
         KeyBinding::new("alt-left", Back, any),
@@ -132,6 +130,10 @@ pub struct Shell {
     pub(super) model: Entity<Model>,
     pub(super) bar: Entity<PlayerBar>,
     pub(super) side: Entity<Side>,
+    /// Only the next songs, for the layouts that keep them in sight.
+    pub(super) next: Entity<Side>,
+    /// Only the devices, for the layouts that open them in a card.
+    pub(super) sheet: Entity<Side>,
     pub(super) search: Entity<TextInput>,
     pub(super) filter: Entity<TextInput>,
     pub(super) lib_filter: LibFilter,
@@ -140,6 +142,15 @@ pub struct Shell {
     pub(super) look_page: super::look::LookPage,
     pub(super) slides: super::look::Slides,
     pub(super) main_w: f32,
+    pub(super) frame: super::layouts::Frame,
+    pub(super) tuner: super::dial::Tuner,
+    pub(super) quick: super::quick::Quick,
+    pub(super) settings: super::settings::SettingsPage,
+    /// Nothing moves that doesn't have to.
+    pub(super) calm: bool,
+    pub(super) on_battery: bool,
+    pub(super) moving_blocks: bool,
+    pub(super) held_block: Option<usize>,
     pub(super) dates: bool,
     page_shown: Option<Route>,
     page_seq: usize,
@@ -155,7 +166,7 @@ pub struct Shell {
     kept: Option<(FocusHandle, f32)>,
     pub(super) bar_held: Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     pub(super) list_view: Rc<Vec<usize>>,
-    pub(super) list_gone: super::leave::Leavings<(usize, crate::web_api::library::Track)>,
+    pub(super) list_gone: super::leave::Leavings<(usize, engine::web_api::library::Track)>,
     pub(super) heroes: super::hero::Heroes,
     pub(super) description: Rc<std::cell::RefCell<super::pages::Description>>,
     pub(super) grid_at: Rc<std::cell::RefCell<std::collections::HashMap<SharedString, (f32, f32)>>>,
@@ -164,7 +175,7 @@ pub struct Shell {
     pub(super) menu_seq: u64,
     pub(super) dialog: Option<super::dialog::Dialog>,
     pub(super) confirm_row: Option<String>,
-    pub(super) lib_gone: super::leave::Leavings<(crate::web_api::library::Card, Option<std::sync::Arc<gpui::Image>>)>,
+    pub(super) lib_gone: super::leave::Leavings<(engine::web_api::library::Card, Option<std::sync::Arc<gpui::Image>>)>,
     pub(super) dialog_seq: u64,
     pub(super) edit_name: Entity<TextInput>,
     pub(super) edit_desc: Entity<TextInput>,
@@ -193,7 +204,7 @@ impl Shell {
         cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
             // Android tells the person every time an app looks at what they copied.
-            let copied = (active && !crate::MOBILE).then(|| cx.read_from_clipboard().and_then(|c| c.text())).flatten();
+            let copied = (active && !engine::MOBILE).then(|| cx.read_from_clipboard().and_then(|c| c.text())).flatten();
             if active {
                 // The window may be a new one that knows nothing yet.
                 this.forget_told(cx);
@@ -233,9 +244,9 @@ impl Shell {
             m.fx_changed();
         });
         if model.read(cx).prefs.start_with_windows {
-            std::thread::spawn(|| crate::system::set(true));
+            std::thread::spawn(|| engine::system::set(true));
         }
-        if crate::mobile() {
+        if engine::mobile() {
             Self::take_back(cx);
             #[cfg(target_os = "android")]
             cx.spawn(async move |this, cx| {
@@ -258,6 +269,11 @@ impl Shell {
                     m.watch_for_stuck_song(cx);
                     if matches!(m.door(), Door::Setup(_)) {
                         m.refresh_setup();
+                        // A phone only lets the app that is in front read this.
+                        if m.waits_for_copy() && (m.window_active || !engine::mobile()) {
+                            let copied = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+                            m.take_copied(&copied);
+                        }
                         cx.notify();
                     }
                 };
@@ -277,21 +293,37 @@ impl Shell {
                         m.watch_for_silence(cx);
                     });
                     let moves = this.spectrum_moves(cx);
-                    crate::effects::watch(moves);
+                    engine::effects::watch(moves);
                     if moves {
                         cx.notify();
                     }
                     moves
                 });
                 let Ok(moves) = drawn else { break };
-                wait = if crate::MOBILE && !moves { SPECTRUM_REST } else { SPECTRUM_FRAME };
+                wait = if moves { SPECTRUM_FRAME } else { SPECTRUM_REST };
             }
         })
         .detach();
+        if !engine::mobile() {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let on_battery = engine::system::on_battery();
+                    let told = this.update(cx, |this: &mut Self, cx| {
+                        this.on_battery = on_battery;
+                        this.match_calm(cx);
+                    });
+                    if told.is_err() {
+                        break;
+                    }
+                    cx.background_executor().timer(BATTERY_LOOK).await;
+                }
+            })
+            .detach();
+        }
         let requests = backend.requests.clone();
         let stopped = backend.stopped.clone();
         cx.on_app_quit(move |_, _| {
-            crate::effects::stop();
+            engine::effects::stop();
             let _ = requests.try_send(Request::Shutdown);
             let stopped = stopped.clone();
             async move {
@@ -312,7 +344,7 @@ impl Shell {
         let prefs = model.read(cx).prefs.clone();
         let binds = super::keybinds::Binds::new(&prefs, cx);
         let bar = cx.new(|cx| PlayerBar::new(model.clone(), cx));
-        let side = cx.new(|cx| Side::new(model.clone(), cx));
+        let [side, next, sheet] = [Part::Panel, Part::Next, Part::Devices].map(|part| cx.new(|cx| Side::new(model.clone(), part, cx)));
         let search = cx.new(|cx| TextInput::new("Songs, artists, albums", cx).letter(18.));
         let filter = cx.new(|cx| TextInput::new("Find in this list", cx));
         let lib_search = cx.new(|cx| TextInput::new("Search in Your Library", cx));
@@ -338,6 +370,8 @@ impl Shell {
             model,
             bar,
             side,
+            next,
+            sheet,
             search,
             filter,
             lib_filter: LibFilter::default(),
@@ -346,6 +380,14 @@ impl Shell {
             look_page: Default::default(),
             slides: Default::default(),
             main_w: 0.,
+            frame: Default::default(),
+            tuner: Default::default(),
+            quick: super::quick::Quick::new(cx),
+            settings: super::settings::SettingsPage::new(cx),
+            calm: false,
+            on_battery: false,
+            moving_blocks: false,
+            held_block: None,
             dates: false,
             page_shown: None,
             page_seq: 0,
@@ -418,7 +460,7 @@ impl Shell {
             }))
             .on_action(cx.listener(|this, _: &ToggleQueue, _, cx| {
                 this.model.update(cx, |m, cx| {
-                    m.show_side(super::SideTab::Queue);
+                    m.toggle_next();
                     cx.notify();
                 })
             }))
@@ -429,10 +471,14 @@ impl Shell {
             .on_action(cx.listener(|this, _: &VolumeUp, _, cx| this.act(Act::Louder, cx)))
             .on_action(cx.listener(|this, _: &VolumeDown, _, cx| this.act(Act::Quieter, cx)))
             .on_action(cx.listener(|this, _: &Mute, _, cx| this.act(Act::Mute, cx)))
-            .on_action(cx.listener(|this, _: &ToggleShuffle, _, cx| this.player(cx, |m| vec![m.playback.toggle_shuffle()])))
+            .on_action(cx.listener(|this, _: &ToggleShuffle, _, cx| this.model.update(cx, |m, cx| {
+                m.toggle_shuffle();
+                cx.notify();
+            })))
             .on_action(cx.listener(|this, _: &ToggleRepeat, _, cx| this.player(cx, |m| m.playback.cycle_repeat().into_iter().collect())))
             .on_action(cx.listener(|this, _: &LikeSong, _, cx| this.act(Act::Like, cx)))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| this.open_search(window, cx)))
+            .on_action(cx.listener(|this, _: &QuickSearch, window, cx| this.open_quick(window, cx)))
             .on_action(cx.listener(|this, _: &FindInPage, window, cx| {
                 let f = this.filter.read(cx).focus_handle(cx);
                 window.focus(&f, cx);
@@ -445,7 +491,7 @@ impl Shell {
             .on_action(cx.listener(|this, _: &GoLiked, _, cx| this.go(Route::Liked, cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, _, cx| {
                 this.model.update(cx, |m, cx| {
-                    m.side_open = !m.side_open;
+                    if super::layouts::shows_next() { m.toggle_next() } else { m.side_open = !m.side_open }
                     cx.notify();
                 })
             }))
@@ -550,7 +596,7 @@ impl Shell {
     fn notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.model.read(cx);
         let p = &m.playback;
-        if crate::mobile() {
+        if engine::mobile() {
             return None;
         }
         let (title, body, action): (&str, String, Option<(SharedString, Request)>) = match &p.health {
@@ -624,7 +670,7 @@ impl Shell {
                     .child(
                         div().size(px(40.)).flex_none().rounded_full().bg(theme::raised()).flex().items_center().justify_center().child(
                             match image.clone() {
-                                Some(i) => art(Some(i), px(40.), px(20.)),
+                                Some(i) => art(Some(i), px(40.), true),
                                 None => label(initial.clone(), 14., FontWeight::BOLD, theme::text()).into_any_element(),
                             },
                         ),
@@ -651,7 +697,7 @@ impl Shell {
         })
     }
 
-    fn nav_arrows(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    pub(super) fn nav_arrows(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let (can_back, can_forward) = {
             let h = &self.model.read(cx).history;
             (h.can_back(), h.can_forward())
@@ -666,64 +712,76 @@ impl Shell {
         })
     }
 
-    fn top_strip(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let control = |id: &'static str, name: &str, area: WindowControlArea, over: gpui::Rgba| {
-            div()
-                .id(id)
-                .relative()
-                .child(super::motion::halo(id, over, 12.))
-                .w(px(40.))
-                .h(px(32.))
-                .rounded(px(12.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .occlude()
-                .window_control_area(area)
-                .child(icon(name, 16., theme::soft()))
-        };
+    /// The row at the top of Liquid glass. Pages scroll behind it.
+    pub(super) fn glass_strip(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let arrows = self.nav_arrows(cx);
-        let overlay = super::library::icon_button("top-overlay", "overlay")
-            .debug_selector(|| "top-overlay".into())
-            .occlude()
-            .tooltip(super::tip("Overlay above other windows"))
-            .when(self.model.read(cx).prefs.overlay, |d| d.bg(theme::key()))
-            .on_click(|_, _, cx| cx.defer(super::overlay::toggle));
         let update = self.update_button(cx);
-        div()
+        Self::drags(div())
             .absolute()
-            .top(px(super::room::top() - STRIP))
+            .top_0()
             .left_0()
             .right_0()
-            .h(px(STRIP - 4.))
+            .h(px(super::layouts::parts::TOP - 4.))
             .pl(px(24.))
             .pr(px(EDGE))
             .flex()
             .items_center()
             .gap(px(4.))
-            .window_control_area(WindowControlArea::Drag)
-            .when(MAC, |d| {
-                d.on_mouse_down(gpui::MouseButton::Left, |ev, window, _| {
-                    if ev.click_count == 2 {
-                        window.titlebar_double_click();
-                    } else {
-                        window.start_window_move();
-                    }
-                })
-            })
             .children(arrows)
             .child(div().flex_1())
             .children(update)
-            .when(!crate::mobile(), |d| d.child(overlay))
-            .when(!MAC && !crate::mobile(), |d| {
-                let (max, size) = if window.is_maximized() { ("win-restore", "win-max") } else { ("win-max", "win-max") };
-                d.child(control("win-min", "win-min", WindowControlArea::Min, theme::track()))
-                    .child(control(size, max, WindowControlArea::Max, theme::track()))
-                    .child(control("win-close", "win-close", WindowControlArea::Close, theme::danger()))
-            })
+            .when(!engine::mobile(), |d| d.child(self.mini_button(cx)))
+            .children(self.window_buttons(window))
+    }
+
+    /// The library that slides open beside a page.
+    pub(super) fn shelf(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.lib_shown.shows(open).then(|| self.library_panel(window, cx))
+    }
+
+    /// Only the song, over the whole window, or the pages again.
+    pub(super) fn show_alone(&mut self, on: bool, whole_screen: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.model.update(cx, |m, cx| {
+            m.song_only = on;
+            cx.notify();
+        });
+        if window.is_fullscreen() != whole_screen {
+            window.toggle_fullscreen();
+        }
+        cx.notify();
+    }
+
+    fn answer(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
+        match ask {
+            Ask::Equalizer => {
+                self.open_settings(super::settings::Tab::Sound, cx);
+                self.go(Route::Settings, cx);
+            }
+            Ask::FullScreen => self.show_alone(true, true, window, cx),
+        }
+    }
+
+    /// The song alone, with a way back and the buttons of the window.
+    fn alone(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let back = super::pages::soft_pill("song-back", "Show the pages")
+            .debug_selector(|| "song-back".into())
+            .occlude()
+            .on_click(cx.listener(|this, _, window, cx| this.show_alone(false, false, window, cx)));
+        let row = Self::drags(div()).absolute().top_0().left_0().right_0().h(px(76.)).px(px(16.)).flex().items_center().justify_between();
+        div()
+            .debug_selector(|| "alone".into())
+            .relative()
+            .size_full()
+            .occlude()
+            .child(div().size_full().children(super::touch::steady()).child(self.bar.clone()))
+            .child(row.child(back).children((!window.is_fullscreen()).then(|| self.window_buttons(window)).flatten()))
+            .into_any_element()
     }
 
     pub(super) fn toggle_library(&mut self, cx: &mut Context<Self>) {
+        if super::layouts::floats() {
+            return self.go(Route::Library, cx);
+        }
         self.lib_open = !self.lib_open;
         self.model.update(cx, |m, _| m.add_open = false);
         cx.notify();
@@ -738,28 +796,33 @@ impl Render for Shell {
         let same = matches!((&self.page_shown, &route_now), (Some(Route::Search(_)), Route::Search(_))) || self.page_shown.as_ref() == Some(&route_now);
         self.page_seq += usize::from(!same);
         self.page_shown = Some(route_now.clone());
-        let add = self.model.read(cx).add_open;
+        if let Some(ask) = self.model.update(cx, |m, _| m.asked.take()) {
+            cx.defer_in(window, move |this, window, cx| this.answer(ask, window, cx));
+        }
+        let door = self.model.read(cx).door();
+        let outside = matches!(door, Door::Welcome | Door::NeedsPremium | Door::Done);
+        let song = self.model.read(cx).front().is_some() && door == Door::App;
+        let space = super::room::measure(window, song, engine::mobile());
+        let phone = space.phone;
+        if engine::mobile() {
+            self.tell_phone(phone, cx);
+            self.follow_keys(space.keys, window, cx);
+        }
+        let (above, right, _, left) = space.covered;
+        let (wide, tall) = (space.wide - left - right, space.tall - above - space.low);
+        super::layouts::show(self.model.read(cx).prefs.look.layout, wide);
+        let floats = super::layouts::floats();
+        let add = self.model.read(cx).add_open && !floats;
         if add && !self.lib_open {
             self.lib_open = true;
             self.lib_for_add = true;
         }
-        if !add && std::mem::take(&mut self.lib_for_add) {
+        if !add && std::mem::take(&mut self.lib_for_add) || floats || outside || !phone && route_now == Route::Library {
             self.lib_open = false;
         }
         let drawer = |open: bool, w: f32| if open { w + EDGE } else { 0. };
-        let door = self.model.read(cx).door();
-        let outside = matches!(door, Door::Welcome | Door::NeedsPremium);
-        let song = self.model.read(cx).front().is_some() && door == Door::App;
-        let space = super::room::measure(window, song, crate::mobile());
-        let phone = space.phone;
-        if crate::mobile() {
-            self.tell_phone(phone, cx);
-            self.follow_keys(space.keys, window, cx);
-        }
-        let (above, right, below, left) = space.covered;
-        let room = super::zoom::unpx(window.viewport_size().width) - EDGE - RAIL_W - GAP - left - right;
         let side_open = self.model.read(cx).side_open;
-        if !phone && self.lib_open && side_open && room - drawer(true, LIB_W) - drawer(true, SIDE_W) < MAIN_LEAST {
+        if !phone && self.lib_open && side_open && wide - EDGE - RAIL_W - GAP - drawer(true, LIB_W) - drawer(true, SIDE_W) < MAIN_LEAST {
             if self.side_was_open {
                 self.model.update(cx, |m, _| m.close_side());
             } else {
@@ -768,8 +831,24 @@ impl Render for Shell {
         }
         let side_open = self.model.read(cx).side_open;
         self.side_was_open = side_open;
-        let stage_w = room - drawer(self.lib_open, LIB_W);
-        self.main_w = if phone { space.wide - left - right } else { stage_w - drawer(side_open, SIDE_W) };
+        let layout = super::layouts::now();
+        let see = super::layouts::See {
+            wide,
+            tall,
+            shelf: self.lib_open,
+            side: side_open,
+            next: !self.model.read(cx).prefs.next_away,
+            blocks: door == Door::App && route_now == Route::Home && layout.home() == super::layouts::HomeStyle::Blocks,
+            menu: !outside,
+            player: door == Door::App,
+        };
+        self.moving_blocks &= see.blocks;
+        if !phone {
+            self.frame = layout.frame(&see);
+            super::room::frame(&self.frame);
+        }
+        let space = super::room::now();
+        self.main_w = if phone { wide } else { wide - self.frame.left - self.frame.right };
         self.dates = self.main_w > super::pages::DATES_ROOM
             && self.model.read(cx).pages.get(&route_now).is_some_and(|p| p.tracks.iter().any(|t| !t.added.is_empty()));
         self.heroes.frame(&route_now, window);
@@ -779,9 +858,10 @@ impl Render for Shell {
         let (content, scrolls) = match door {
             Door::Welcome => (self.welcome_page(cx), false),
             Door::NeedsPremium => (self.needs_premium_page(cx), false),
-            Door::Setup(step) if route_now != Route::Settings => (self.setup_page(step, cx), true),
+            Door::Done => (self.ready_page(cx), false),
+            Door::Setup(_) if route_now != Route::Settings => (self.setup_page(cx), true),
             _ if phone && self.lib_open => (self.library_panel(window, cx), false),
-            _ if self.lyrics.full => (div().into_any_element(), false),
+            _ if self.lyrics.full || self.model.read(cx).song_only => (div().into_any_element(), false),
             _ => self.main_content(window, cx),
         };
         let main = div()
@@ -799,7 +879,7 @@ impl Render for Shell {
             let page = div().id("main-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.main_scroll).child(super::motion::page_in(div().w_full().child(content), self.page_seq));
             let bar = super::scroll::bar(self.main_scroll.clone(), self.bar_held.clone()).right(px(6.)).top(px(space.top)).bottom(px(space.floor));
             // What scrolls by fades out behind the clock and the battery.
-            let under_clock = (above > 0. && self.main_scroll.offset().y < gpui::px(-1.)).then(|| {
+            let under_clock = (phone && above > 0. && self.main_scroll.offset().y < gpui::px(-1.)).then(|| {
                 let ink = theme::base();
                 let fade = gpui::linear_gradient(180., gpui::linear_color_stop(ink, 0.55), gpui::linear_color_stop(ink.opacity(0.), 1.));
                 div().absolute().top_0().left_0().right_0().h(px(above + 14.)).bg(fade)
@@ -811,16 +891,10 @@ impl Render for Shell {
         let row = |bottom: f32| div().absolute().bottom(px(bottom)).left_0().right_0().flex().justify_center();
         let picks = self.picks_bar(cx);
         let picking = picks.is_some();
-        let main = main.children(picks.map(|bar| row(space.floor).child(bar)));
-        if outside {
-            self.lib_open = false;
-        }
-        let shelf = (!phone && self.lib_shown.shows(self.lib_open)).then(|| self.library_panel(window, cx));
-        let rail = self.rail(cx).into_any_element();
-        let add_card = self.add_card(window, cx).into_any_element();
-        let strip = self.top_strip(window, cx).into_any_element();
+        let main = main.children(picks.map(|bar| row(space.floor.max(16.)).child(bar)));
         let reading = self.lyrics.full;
         let full = reading.then(|| div().relative().size_full().occlude().child(self.lyrics_page(true, window, cx)));
+        let quick = self.quick_layer(window, cx);
         let menu = self.menu_layer(window, cx);
         let dialog = self.dialog_layer(window, cx);
         if window.focused(cx).is_none() {
@@ -858,10 +932,11 @@ impl Render for Shell {
         .size_0();
         let toast = toast.map(|t| {
             let pill = theme::floating(div(), 22.).max_w(px(if phone { space.wide - 24. } else { 560. })).px(px(20.)).py(px(11.)).child(label(t.clone(), 14., FontWeight::MEDIUM, theme::text()));
-            row(if picking { space.floor + 60. } else { space.floor }).child(super::menu::reveal(pill, SharedString::from(format!("toast|{t}")), 8.))
+            let pill = super::menu::reveal(pill, SharedString::from(format!("toast|{t}")), 8.);
+            let foot = if phone { space.floor } else { self.frame.floor.max(self.frame.below + 16.) };
+            let foot = if picking { foot + 60. } else { foot };
+            row(foot).when(!phone, |d| d.left(px(self.frame.left)).right(px(self.frame.right))).child(pill)
         });
-        let player_w = (stage_w * 0.855).max((stage_w - 2. * EDGE).min(880.)).min(1240.);
-        let player = (door == Door::App).then(|| row(PLAYER_BOTTOM + space.low).child(div().debug_selector(|| "player".into()).w(px(player_w)).occlude().children(super::touch::steady()).child(self.bar.clone())));
         let root = div().id("root").child(super::touch::fingers()).child(self.climb.catch()).child(blur).child(self.wheel.catch());
         if phone {
             let bare = door != Door::App && !(matches!(door, Door::Setup(_)) && route_now == Route::Settings);
@@ -872,43 +947,35 @@ impl Render for Shell {
                 .text_color(theme::text())
                 .font_family(theme::font())
                 .child(frame)
+                .children(quick)
                 .children(menu)
                 .children(dialog)
                 .children(self.heroes.overlay())
                 .child(super::touch::menus());
         }
+        let alone = self.model.read(cx).song_only && see.player;
+        let whole = match full {
+            Some(lyrics) => lyrics.into_any_element(),
+            None if alone => self.alone(window, cx),
+            None => {
+                let arranged = layout.arrange(self, main.into_any_element(), &see, window, cx);
+                div()
+                    .size_full()
+                    .pt(px(above))
+                    .pr(px(right))
+                    .pb(px(space.low))
+                    .pl(px(left))
+                    .child(div().relative().size_full().child(arranged).children(toast))
+                    .into_any_element()
+            }
+        };
         self.shortcuts(root, cx)
             .size_full()
             .text_color(theme::text())
             .font_family(theme::font())
             .window_control_area(WindowControlArea::Drag)
-            .children(full)
-            .when(!reading, |d| {
-                let side = div().h_full().flex_none().pt(px(space.top)).pb(px(space.floor)).occlude().child(self.side.clone());
-                let shelf = super::library::drawer("lib-w", self.lib_open, LIB_W, shelf);
-                d.child(
-                    div()
-                        .relative()
-                        .size_full()
-                        .flex()
-                        .pl(px(left))
-                        .pr(px(right))
-                        .when(!outside, |d| d.child(div().h_full().flex_none().pt(px(EDGE + above)).pb(px(EDGE + below)).pl(px(EDGE)).pr(px(GAP)).occlude().children(super::touch::steady()).child(rail)))
-                        .child(
-                            div()
-                                .h_full()
-                                .flex_none()
-                                .pt(px(EDGE))
-                                .pb(px(EDGE + space.keys))
-                                .occlude()
-                                .flex()
-                                .flex_col()
-                                .child(div().flex_1().min_h_0().child(shelf))
-                                .child(div().w_0().min_w_full().flex_none().when(self.lib_open, |d| d.pr(px(EDGE))).flex().flex_col().child(add_card)),
-                        )
-                        .child(div().relative().flex_1().min_w_0().h_full().flex().child(main).child(side).child(strip).children(toast).children(player)),
-                )
-            })
+            .child(whole)
+            .children(quick)
             .children(menu)
             .children(dialog)
             .children(self.heroes.overlay())

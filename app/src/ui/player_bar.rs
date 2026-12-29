@@ -3,26 +3,28 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Context, ElementId, Entity, FontWeight, IntoElement,
+    Bounds, Context, Entity, IntoElement,
     MouseButton, ParentElement, Pixels, Point, Render, Rgba, Styled, Window, canvas, div,
     prelude::*, relative,
 };
 
-use super::{Model, art, icon, label, theme};
+use super::{Model, icon, theme};
 use super::zoom::px;
-use super::touch::Hot as _;
-use crate::nav::Route;
-use crate::player::Repeat;
-use crate::state::fmt_time;
 
 pub(super) const BAR_H: f32 = 80.;
 pub(super) const PLAY_GROWS: f32 = 2.;
 const WHEEL_LINE: f32 = 100. / 3.;
 const WHEEL_PER_CENT: f32 = 20.;
-const ROOMY: f32 = 720.;
-const UNDO_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 
 type Slide = fn(&mut PlayerBar, f32, bool, &mut Context<PlayerBar>);
+
+/// The small menu that is open above the bar. Only one can be.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Open {
+    Sleep,
+    Shuffle,
+    More,
+}
 
 pub struct PlayerBar {
     pub(super) model: Entity<Model>,
@@ -30,10 +32,10 @@ pub struct PlayerBar {
     volume_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) held: Option<&'static str>,
     seeking: Option<f32>,
-    undo: Option<(std::time::Instant, String)>,
+    pub(super) undo: Option<(std::time::Instant, String)>,
     overlay: bool,
-    pub(super) sleep_open: bool,
-    room: Rc<Cell<Bounds<Pixels>>>,
+    pub(super) open: Option<Open>,
+    pub(super) room: Rc<Cell<Bounds<Pixels>>>,
     wheeled: f32,
     pub(super) fold: super::overlay::Fold,
     pub(super) grab: Rc<Cell<Option<super::overlay::Grab>>>,
@@ -80,7 +82,7 @@ pub(super) fn follow_mouse<T: 'static>(cx: &Context<T>, on: impl Fn(&mut T, Poin
 }
 
 /// Every step draws the window again, so a phone takes fewer.
-const PROGRESS: Duration = Duration::from_millis(if crate::MOBILE { 500 } else { 250 });
+const PROGRESS: Duration = Duration::from_millis(if engine::MOBILE { 500 } else { 250 });
 
 impl PlayerBar {
     pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
@@ -90,7 +92,7 @@ impl PlayerBar {
                 cx.background_executor().timer(PROGRESS).await;
                 let alive = this.update(cx, |bar, cx| {
                     let m = bar.model.read(cx);
-                    if m.heard().0 && (m.window_active || !crate::MOBILE) {
+                    if m.heard().0 && (m.window_active || !engine::MOBILE) {
                         cx.notify();
                     }
                 });
@@ -108,7 +110,7 @@ impl PlayerBar {
             seeking: None,
             undo: None,
             overlay: false,
-            sleep_open: false,
+            open: None,
             room: Rc::default(),
             wheeled: 0.,
             fold: Default::default(),
@@ -118,6 +120,19 @@ impl PlayerBar {
 
     pub fn into_overlay(self) -> Self {
         Self { overlay: true, ..self }
+    }
+
+    pub(super) fn toggle_open(&mut self, what: Open, click: &gpui::ClickEvent, cx: &mut Context<Self>) {
+        if !self.model.update(cx, |m, _| m.just_dismissed(click)) {
+            self.open = if self.open == Some(what) { None } else { Some(what) };
+            cx.notify();
+        }
+    }
+
+    pub(super) fn close_open(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.open = None;
+        self.model.update(cx, |m, _| m.dismiss_at(at));
+        cx.notify();
     }
 
     pub(super) fn button(id: &'static str, name: &str, size: f32, color: Rgba) -> gpui::Stateful<gpui::Div> {
@@ -145,7 +160,7 @@ impl PlayerBar {
             .id(id)
             .group(id)
             .relative()
-            .h(px(if crate::mobile() { 28. } else { 16. }))
+            .h(px(if engine::mobile() { 28. } else { 16. }))
             .flex()
             .items_center()
             .cursor_pointer()
@@ -191,7 +206,7 @@ impl PlayerBar {
                                     .rounded_full()
                                     .bg(theme::text())
                                     // A finger can't look for it first.
-                                    .opacity(if crate::mobile() { 1. } else { 0. })
+                                    .opacity(if engine::mobile() { 1. } else { 0. })
                                     .group_hover(id, |s| s.opacity(1.)),
                             ),
                     ),
@@ -249,9 +264,12 @@ impl PlayerBar {
     }
 
     pub(super) fn play(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        self.play_of(if self.overlay { super::overlay::BUTTON } else { 40. }, cx)
+    }
+
+    pub(super) fn play_of(&self, size: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let name = if self.model.read(cx).heard().0 { "pause" } else { "play" };
         let small = self.overlay;
-        let size = if small { super::overlay::BUTTON } else { 40. };
         div()
             .id("play")
             .size(px(size + 4.))
@@ -313,219 +331,19 @@ impl Render for PlayerBar {
         if super::room::phone() {
             return self.phone(cx);
         }
-        let p = self.model.read(cx).playback.clone();
-        let pos = self.position(cx);
-        let dur = p.duration_ms();
-        let has_item = p.item.is_some();
-        let accent_if = |on: bool| if on { theme::accent() } else { theme::text_2() };
-
-        let mut left = div().flex_grow(1.).flex_basis(px(0.)).min_w_0().flex().items_center().gap(px(12.));
-        if let Some(item) = &p.item {
-            let url = item.cover("default").map(str::to_owned);
-            let cover = self.model.update(cx, |m, _| m.cover(url.as_deref()));
-            let link = |id: &'static str, el: gpui::Div, uri: Option<&str>| {
-                let route = uri.and_then(Route::from_uri);
-                el.id(id).when_some(route, |d, r| {
-                    d.cursor_pointer().hover(|s| s.underline()).on_click(cx.listener(move |this, _, _, cx| {
-                        let r = r.clone();
-                        this.act(cx, |m| m.go_to = Some(r));
-                    }))
-                })
-            };
-            let title = label(item.name().to_owned(), title_size(item.name()), FontWeight::BOLD, theme::text()).truncate();
-            let artists = label(item.artists(), if item.artists().len() > 32 { 12. } else { 13. }, FontWeight::NORMAL, theme::text_2());
-            let front = div()
-                .id("bar-cover")
-                .flex_none()
-                .cursor_pointer()
-                .rounded_full()
-                .tooltip(super::tip("Now playing"))
-                .child(art(cover, px(56.), px(28.)))
-                .on_click(cx.listener(|this, _, _, cx| this.act(cx, |m| m.show_side(super::SideTab::Playing))));
-            left = left.child(front).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .min_w_0()
-                    .line_height(relative(1.2))
-                    .child(link("bar-title", title, item.album_uri()))
-                    .child(link("bar-artist", artists, item.artist_uri()))
-                    .children(
-                        self.model
-                            .read(cx)
-                            .remote
-                            .as_ref()
-                            .filter(|r| !p.is_this_device(&r.device))
-                            .map(|r| label(format!("Playing on {}", r.device), 12., FontWeight::SEMIBOLD, theme::accent())),
-                    ),
-            );
-            if p.signed_in == Some(true)
-                && let (Some(saved), Some(uri)) = (p.saved, p.uri().map(str::to_owned))
-            {
-                let undo_uri = uri.clone();
-                let can_undo = saved && self.undo.as_ref().is_some_and(|(at, u)| *u == uri && at.elapsed() < UNDO_FOR);
-                left = left
-                    .child(Self::button("like", if saved { "liked" } else { "like" }, 22., accent_if(saved)).on_click(
-                        cx.listener(move |this, e, _, cx| {
-                            if this.model.update(cx, |m, _| m.just_dismissed(e)) {
-                                return;
-                            }
-                            let uri = uri.clone();
-                            if !saved {
-                                this.undo = Some((std::time::Instant::now(), uri.clone()));
-                                cx.spawn(async move |this, cx| {
-                                    cx.background_executor().timer(UNDO_FOR).await;
-                                    this.update(cx, |_, cx| cx.notify()).ok();
-                                })
-                                .detach();
-                            }
-                            this.act(cx, |m| {
-                                if saved {
-                                    m.add_open = !m.add_open;
-                                } else {
-                                    m.set_saved(uri, true);
-                                }
-                            });
-                        }),
-                    ))
-                    .when(can_undo, |d| {
-                        d.child(super::menu::reveal(
-                            div()
-                                .id("like-undo")
-                                .h(px(28.))
-                                .px(px(12.))
-                                .flex()
-                                .items_center()
-                                .rounded_full()
-                                .bg(theme::raised())
-                                .hot(theme::selected())
-                                .cursor_pointer()
-                                .child(label("Undo", 12., FontWeight::SEMIBOLD, theme::text()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.undo = None;
-                                    let uri = undo_uri.clone();
-                                    this.act(cx, |m| {
-                                        m.set_saved(uri, false);
-                                        m.add_open = false;
-                                    });
-                                })),
-                            "like-undo-in",
-                            0.,
-                        ))
-                    });
-            }
+        let (wide, tall) = (super::zoom::unpx(window.viewport_size().width), super::zoom::unpx(window.viewport_size().height));
+        if self.model.read(cx).song_only {
+            return self.alone((wide, tall), cx);
         }
-
-        let controls = div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .child(Self::button("shuffle", "shuffle", 18., accent_if(p.shuffle)).on_click(cx.listener(
-                |this, _, _, cx| this.act(cx, |m| {
-                    let c = m.playback.toggle_shuffle();
-                    m.send([c]);
-                }),
-            )))
-            .child(Self::prev(cx))
-            .child(self.play(cx))
-            .child(Self::next(cx))
-            .child(
-                Self::button(
-                    "repeat",
-                    if p.repeat == Repeat::Track { "repeat-one" } else { "repeat" },
-                    18.,
-                    accent_if(p.repeat != Repeat::Off),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.act(cx, |m| {
-                        let cmds = m.playback.cycle_repeat();
-                        m.send(cmds);
-                    })
-                })),
-            );
-
-        let time = |t: String| div().text_size(super::zoom::letters(12.)).text_color(theme::soft()).child(t);
-        let progress_row = div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(time(if has_item { fmt_time(pos) } else { String::new() }))
-            .child(self.seek(cx).flex_1())
-            .child(time(if has_item { fmt_time(dur) } else { String::new() }));
-
-        let remote = self.model.read(cx).remote.is_some();
-        let width = super::zoom::unpx(self.room.get().size.width);
-        let roomy = width == 0. || width >= ROOMY;
-        let jam = super::jam::bar_pill(&self.model, cx);
-        let volume = div()
-            .flex_grow(1.)
-            .flex_basis(px(0.))
-            .flex()
-            .justify_end()
-            .items_center()
-            .gap(px(4.))
-            .children(jam)
-            .child(
-                Self::button("lyrics", "lyrics", 18., accent_if(*self.model.read(cx).history.current() == Route::Lyrics))
-                    .on_click(cx.listener(|this, _, _, cx| this.act(cx, Model::toggle_lyrics))),
-            )
-            .child(
-                Self::button("bar-queue", "queue", 18., accent_if(self.model.read(cx).side_open && self.model.read(cx).side_tab == super::SideTab::Queue))
-                    .on_click(cx.listener(|this, _, _, cx| this.act(cx, |m| m.show_side(super::SideTab::Queue)))),
-            )
-            .child(
-                Self::button("devices", "devices", 18., accent_if(remote || self.model.read(cx).devices_open)).on_click(cx.listener(
-                    |this, e, _, cx| {
-                        this.model.update(cx, |m, cx| {
-                            if m.just_dismissed(e) {
-                                return;
-                            }
-                            m.toggle_devices();
-                            cx.notify();
-                        })
-                    },
-                )),
-            )
-            .child(self.sleep_button(roomy, cx))
-            .child(self.mute(cx))
-            .when(roomy, |d| d.child(self.volume(cx).debug_selector(|| "bar-volume".into()).w(px(84.)).ml(px(6.))));
-
-        theme::floating(div(), BAR_H / 2.)
-            .id(ElementId::from("bar"))
-            .h(px(BAR_H))
-            .flex_none()
-            .w_full()
-            .pl(px(12.))
-            .pr(px(24.))
-            .flex()
-            .items_center()
-            .gap(px(24.))
-            .relative()
-            .child(measure(&self.room))
-            .child(left)
-            .child(
-                div()
-                    .flex_grow(1.5)
-                    .flex_basis(px(0.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(controls)
-                    .child(progress_row),
-            )
-            .child(volume)
-            .into_any_element()
+        self.look(super::layouts::now().bar(), tall - super::layouts::parts::TOP, cx)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::{Msg, Request};
-    use crate::player::{Command, Event, soloist::Update};
+    use engine::backend::{Msg, Request};
+    use engine::player::{Command, Event, soloist::Update};
     use gpui::{AppContext, Modifiers, point};
 
     #[gpui::test]

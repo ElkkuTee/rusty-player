@@ -10,14 +10,25 @@ use super::shell::{LIB_W, LibFilter, LibSort, RAIL_W, Shell};
 use super::{art, icon, label, theme};
 use super::zoom::{px, unpx};
 use super::touch::Hot as _;
-use crate::nav::Route;
-use crate::web_api::library::Card;
+use engine::nav::Route;
+use engine::web_api::library::Card;
 
 pub(super) fn row(
     id: impl Into<ElementId>,
     selected: bool,
     cover: AnyElement,
     name: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+) -> gpui::Stateful<gpui::Div> {
+    named_row(id, selected, cover, name, theme::text(), subtitle)
+}
+
+fn named_row(
+    id: impl Into<ElementId>,
+    selected: bool,
+    cover: AnyElement,
+    name: impl Into<SharedString>,
+    ink: gpui::Rgba,
     subtitle: impl Into<SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
     let (id, subtitle): (ElementId, SharedString) = (id.into(), subtitle.into());
@@ -39,7 +50,7 @@ pub(super) fn row(
                 .flex_col()
                 .gap(px(2.))
                 .min_w_0()
-                .child(label(name.into(), 14., FontWeight::SEMIBOLD, theme::text()))
+                .child(label(name.into(), 14., FontWeight::SEMIBOLD, ink).truncate())
                 .when(!subtitle.is_empty(), |d| d.child(label(subtitle, 12., FontWeight::NORMAL, theme::text_2()))),
         )
 }
@@ -63,16 +74,17 @@ fn row_spans(rows: &[gpui::Bounds<gpui::Pixels>]) -> Vec<(gpui::Pixels, gpui::Pi
     rows.iter().map(|b| (b.top() - rows[0].top(), b.size.height)).collect()
 }
 
+/// The sign of Liked Songs, in the place where a list has its cover.
 pub(super) fn liked_tile(size: f32) -> AnyElement {
     div()
         .size(px(size))
         .flex_none()
-        .rounded(px(13.))
+        .rounded(px(theme::corner(size)))
         .bg(theme::liked_cover())
         .flex()
         .items_center()
         .justify_center()
-        .child(icon("heart-fill", 20., theme::bright()))
+        .child(icon("heart-fill", size * 0.42, theme::bright()))
         .into_any_element()
 }
 
@@ -102,14 +114,17 @@ impl Shell {
         });
         let signed_in = self.model.read(cx).signed_in();
         let grid = self.model.read(cx).prefs.lib_grid;
+        // On a phone, and in most layouts, this is a page of its own.
+        let page = super::room::phone() || current == Route::Library;
+        let title = if page { self.hello("Library") } else { label("Library", 20., FontWeight::BOLD, theme::text()) };
 
         let header = div()
             .flex()
             .items_center()
             .gap(px(8.))
             .h(px(40.))
-            .pl(px(8.))
-            .child(label("Your Library", 20., FontWeight::BOLD, theme::text()))
+            .when(!page, |d| d.pl(px(8.)))
+            .child(title)
             .child(div().flex_1())
             .when(signed_in, |d| {
                 d.child(
@@ -142,11 +157,12 @@ impl Shell {
                 .on_click(cx.listener(|this, _, _, cx| this.go(Route::Liked, cx)))
         });
 
-        let files = row("lib-files", false, super::files::tile(48., 20., 13.), "Your files", crate::files::count(self.model.read(cx).files.list.len()))
+        let files = row("lib-files", false, super::files::tile(48.), "Your files", engine::files::count(self.model.read(cx).files.list.len()))
             .on_click(cx.listener(|this, _, _, cx| this.open_files(cx)));
 
         self.lib_gone.take_done();
-        let offset = usize::from(liked.is_some()) + 1;
+        let dj = self.dj_row(48., cx);
+        let offset = usize::from(liked.is_some()) + usize::from(dj.is_some()) + 1;
         let picked = if current == Route::Liked && liked.is_some() {
             Some(0)
         } else if matches!(current, Route::Files(_)) {
@@ -193,10 +209,10 @@ impl Shell {
                         .cursor_pointer()
                         .when(selected, |d| d.bg(theme::selected()))
                         .when(!selected, |d| d.hot(theme::raised()))
-                        .child(self.hero(c.uri.clone(), super::hero::Rank::Row, cover, 82., if c.round { 41. } else { 8. }))
+                        .child(self.hero(c.uri.clone(), super::hero::Rank::Row, cover, 82., c.round))
                         .child(label(c.name, 12., FontWeight::SEMIBOLD, theme::text()))
                 } else {
-                    row(("lib", i), false, self.hero(c.uri.clone(), super::hero::Rank::Row, cover, 48., if c.round { 24. } else { 13. }), c.name, c.subtitle)
+                    row(("lib", i), false, self.hero(c.uri.clone(), super::hero::Rank::Row, cover, 48., c.round), c.name, c.subtitle)
                         .when(pinned, |d| d.child(div().ml_auto().flex_none().child(icon("pin", 14., theme::accent()))))
                 };
                 el
@@ -236,12 +252,12 @@ impl Shell {
             .min_h_0()
             .overflow_y_scroll()
             .children(super::touch::rides("lib-list"))
-            .when(super::room::phone(), |d| d.pb(px(super::room::floor())))
+            .when(page, |d| d.pb(px(super::room::floor() + 20.)))
             .children(glider)
             .flex()
             .when(grid, |d| d.flex_wrap().gap(px(4.)).content_start())
             .when(!grid, |d| d.flex_col().gap(px(2.)))
-            .when(!grid, |d| d.children(liked).child(files))
+            .when(!grid, |d| d.children(liked).children(dj).child(files))
             .children(items);
 
         let search_focus = self.lib_search.read(cx).focus_handle(cx);
@@ -309,7 +325,7 @@ impl Shell {
             );
 
         let body = div()
-            .map(|d| if super::room::phone() { d.w_full().px(px(super::room::page_x())).pt(px(super::room::top())) } else { d.w(px(LIB_W - 2.)).p(px(12.)) })
+            .map(|d| if page { d.w_full().px(px(super::room::page_x())).pt(px(super::room::top())) } else { d.w(px(LIB_W - 2.)).p(px(12.)) })
             .debug_selector(|| "lib-body".into())
             .h_full()
             .flex()
@@ -321,8 +337,91 @@ impl Shell {
         super::menu::slide(body, "lib-in", -16., 0.).into_any_element()
     }
 
+    /// Spotify's own DJ, right below Liked Songs.
+    fn dj_row(&self, size: f32, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        let m = self.model.read(cx);
+        (m.prefs.dj_x && m.signed_in()).then(|| {
+            let (on, words) = (m.plays_dj(), if size > 40. { "Made by Spotify" } else { "" });
+            named_row("lib-dj", false, super::dj::tile(size), "DJ X", if on { theme::accent() } else { theme::text() }, words)
+                .debug_selector(|| "lib-dj".into())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.model.update(cx, |m, cx| {
+                        m.play_dj();
+                        m.tell_if_waiting(cx);
+                        cx.notify();
+                    })
+                }))
+        })
+    }
+
+    /// The menu of the Library layout: the places, and every playlist below them.
+    pub(super) fn list_column(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        const SIZE: f32 = 36.;
+        let current = self.model.read(cx).history.current().clone();
+        let signed_in = self.model.read(cx).signed_in();
+        let lists: Vec<_> = self.model.update(cx, |m, _| {
+            let Some(lib) = m.library.clone() else { return Vec::new() };
+            let all = lib.playlists.into_iter().chain(lib.albums).collect();
+            lib_view(all, LibSort::Recents, "", &m.prefs.pins).into_iter().map(|c| (Route::from_uri(&c.uri), m.cover(c.thumb.as_deref()), c)).collect()
+        });
+        let liked = signed_in.then(|| {
+            row("lib-liked", current == Route::Liked, liked_tile(SIZE), "Liked Songs", "").on_click(cx.listener(|this, _, _, cx| this.go(Route::Liked, cx)))
+        });
+        let dj = self.dj_row(SIZE, cx);
+        let files = row("lib-files", matches!(current, Route::Files(_)), super::files::tile(SIZE), "Your files", "").on_click(cx.listener(|this, _, _, cx| this.open_files(cx)));
+        let playing = self.model.read(cx).playback.context.as_ref().map(|c| c.uri.clone());
+        let rows = lists.into_iter().enumerate().map(|(i, (route, cover, card))| {
+            let on = route.as_ref() == Some(&current);
+            let cover = match route.as_ref().and_then(super::hero::key_of) {
+                Some(key) => self.hero(key, super::hero::Rank::Rail, cover, SIZE, card.round),
+                None => art(cover, px(SIZE), card.round),
+            };
+            let ink = if playing.as_ref() == Some(&card.uri) { theme::accent() } else { theme::text() };
+            let menu_card = card.clone();
+            named_row(("lib", i), on, cover, card.name, ink, "")
+                .on_click(cx.listener(move |this, _, _, cx| match &route {
+                    Some(r) => this.go(r.clone(), cx),
+                    None => this.play(Some(card.uri.clone()), Vec::new(), String::new(), cx),
+                }))
+                .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_menu(e.position, Target::Card(menu_card.clone()), cx)))
+        });
+        let rows: Vec<_> = rows.collect();
+        let whole = div()
+            .id("lib-all")
+            .flex_none()
+            .mt(px(10.))
+            .h(px(36.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .rounded(px(10.))
+            .cursor_pointer()
+            .hot(theme::haze())
+            .tooltip(super::tip("Filter and sort"))
+            .child(label("Your library", 14., FontWeight::NORMAL, theme::soft()))
+            .child(icon("forward", 14., theme::soft()))
+            .on_click(cx.listener(|this, _, _, cx| this.go(Route::Library, cx)));
+        let list = div().id("lib-side").flex_1().min_h_0().overflow_y_scroll().children(super::touch::rides("lib-side")).flex().flex_col().children(liked).children(dj).child(files).children(rows);
+        use super::layouts::parts::Spot;
+        div()
+            .size_full()
+            .pl(px(12.))
+            .pr(px(8.))
+            .pb(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .occlude()
+            .child(self.wide_button(Spot::Home, cx))
+            .child(self.wide_button(Spot::Drift, cx))
+            .when(signed_in, |d| d.child(whole))
+            .child(list)
+            .child(self.wide_button(Spot::Settings, cx))
+            .into_any_element()
+    }
+
     fn confirm_delete(&mut self, i: usize, c: Card, cover: Option<Arc<Image>>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let radius = if c.round { 24. } else { 10. };
         let gone = (c.clone(), cover.clone());
         div()
             .id(("lib", i))
@@ -334,7 +433,7 @@ impl Shell {
             .bg(theme::danger().opacity(0.18))
             .border_1()
             .border_color(theme::danger().opacity(0.53))
-            .child(art(cover, px(48.), px(radius)))
+            .child(art(cover, px(48.), c.round))
             .child(
                 div()
                     .flex_1()
@@ -435,9 +534,10 @@ impl Shell {
         };
         let line = || div().w(px(28.)).h(px(1.)).my(px(6.)).flex_none().bg(theme::track());
         let home = place("rail-home", "home", "Home", current == Route::Home).on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx)));
+        let drift = place("rail-drift", "drift", "Drift", current == Route::Drift).on_click(cx.listener(|this, _, _, cx| this.go(Route::Drift, cx)));
         let search = place("rail-search", "search", "Search", matches!(current, Route::Search(_)))
             .on_click(cx.listener(|this, _, window, cx| this.visit_search(window, cx)));
-        let library = place("rail-library", "library", "Your Library", false)
+        let library = place("rail-library", "library", "Library", false)
             .when(self.lib_open, |d| d.bg(theme::key()).shadow(vec![theme::rim(0.2)]))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_library(cx)));
         let settings = place("rail-settings", "sliders", "Settings", current == Route::Settings).on_click(cx.listener(|this, _, _, cx| this.go(Route::Settings, cx)));
@@ -454,7 +554,7 @@ impl Shell {
             .children(super::touch::rides("lib-rail"))
             .children(lists.into_iter().enumerate().map(|(i, (route, cover, card))| {
                 let on = route == current;
-                let radius = if card.round { 22. } else { 14. };
+                let radius = if card.round { 22. } else { theme::corner(44.) };
                 let menu_card = card.clone();
                 let el = div()
                     .id(("rail", i))
@@ -465,8 +565,8 @@ impl Shell {
                     .cursor_pointer()
                     .tooltip(super::tip(card.name.clone()))
                     .child(match super::hero::key_of(&route) {
-                        Some(key) => self.hero(key, super::hero::Rank::Rail, cover, 44., radius),
-                        None => art(cover, px(44.), px(radius)),
+                        Some(key) => self.hero(key, super::hero::Rank::Rail, cover, 44., card.round),
+                        None => art(cover, px(44.), card.round),
                     })
                     .on_click(cx.listener(move |this, _, _, cx| this.go(route.clone(), cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.open_menu(e.position, Target::Card(menu_card.clone()), cx)));
@@ -486,7 +586,7 @@ impl Shell {
             .child(div().flex_none().pb(px(8.)).child(icon("moon", 26., theme::accent())))
             .child(home)
             .child(search)
-            .when(signed_in, |d| d.child(library).child(line()).child(covers))
+            .when(signed_in, |d| d.child(drift).child(library).child(line()).child(covers))
             .when(!signed_in, |d| d.child(div().flex_1()))
             .child(settings)
             .children(profile)
@@ -549,7 +649,7 @@ pub(super) fn rising(id: &'static str, open: bool, full: f32, body: gpui::Div) -
         .overflow_hidden()
         .flex()
         .flex_col()
-        .child(body.mt(px(gap)).flex_1().min_h(px(full)).rounded(px(theme::PANEL_R)).border_1().border_color(theme::track()))
+        .child(body.mt(px(gap)).flex_1().min_h(px(full)).rounded(px(theme::skin().card)).border_1().border_color(theme::track()))
         .with_spring(id, gpui::SpringAnimation::new(PANEL_SPRING).to(target), move |el, h| {
             let h = unpx(h).max(0.);
             el.h(px(h + h.min(gap)))
@@ -571,7 +671,7 @@ impl Linger {
 }
 
 pub(super) fn drawer(id: &'static str, open: bool, width: f32, body: Option<AnyElement>) -> impl IntoElement {
-    let card = theme::liquid(div(), 34.).debug_selector(|| id.into()).relative().h_full().overflow_hidden().children(body);
+    let card = theme::liquid(div(), theme::skin().panel).debug_selector(|| id.into()).relative().h_full().overflow_hidden().children(body);
     let to = px(if open { width } else { 0. });
     div().h_full().flex_none().with_spring(id, gpui::SpringAnimation::new(PANEL_SPRING).to(to), move |el, w| {
         let w = unpx(w).max(0.);

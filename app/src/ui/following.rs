@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
 use super::Model;
-use crate::backend::Request;
-use crate::nav::Route;
-use crate::player::Entity;
-use crate::web_api::library::{Card, Library, Named, Track};
+use engine::backend::Request;
+use engine::nav::Route;
+use engine::player::Entity;
+use engine::web_api::library::{Card, Library, Named, Track};
 
 const SETTLES: Duration = Duration::from_secs(120);
 
@@ -59,7 +59,8 @@ impl Model {
         let favourites = self.profile.iter().flat_map(|p| &p.tracks);
         let seen = paged.chain(searched).chain(played).chain(favourites).find(|t| t.uri == uri).cloned();
         let front = || self.front().filter(|i| i.uri == uri).map(track);
-        seen.or_else(front).filter(|t| t.uri.starts_with("spotify:track:"))
+        let drifting = || self.mixing.drift.as_ref().and_then(|d| d.song(uri)).cloned();
+        seen.or_else(drifting).or_else(front).filter(|t| t.uri.starts_with("spotify:track:"))
     }
 
     fn known_card(&self, uri: &str) -> Option<Card> {
@@ -111,8 +112,8 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::Msg;
-    use crate::web_api::library::SearchResults;
+    use engine::backend::Msg;
+    use engine::web_api::library::SearchResults;
     use gpui::AppContext;
 
     fn artist(id: &str) -> Card {
@@ -152,7 +153,7 @@ mod tests {
         let (tx, _rx) = async_channel::unbounded();
         let model = cx.new(|_| Model::new(tx));
         model.update(cx, |m, cx| {
-            m.pages.insert(Route::Liked, crate::web_api::library::PageData { complete: true, ..Default::default() });
+            m.pages.insert(Route::Liked, engine::web_api::library::PageData { complete: true, ..Default::default() });
             m.playback.item = Some(Entity { uri: "spotify:track:now".into(), ..Default::default() });
             let listed = |m: &Model| m.pages[&Route::Liked].has_track("spotify:track:now");
             m.set_saved("spotify:track:now".into(), true);

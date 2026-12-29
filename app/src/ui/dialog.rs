@@ -10,8 +10,8 @@ use super::text_input::TextInput;
 use super::{label, theme};
 use super::zoom::px;
 use super::touch::Hot as _;
-use crate::backend::Request;
-use crate::web_api::library::PlaylistChanges;
+use engine::backend::Request;
+use engine::web_api::library::PlaylistChanges;
 
 const FORGET_WHAT: &str = "This logs you and the player out, and deletes your Client ID, player key, keybinds, equalizer, settings and saved songs from this PC. You can't undo it, and you have to set the app up again.";
 const FORGET_WHAT_PHONE: &str = "This logs you out, and deletes your Client ID, equalizer, settings and saved songs from this phone. You can't undo it, and you have to set the app up again.";
@@ -76,7 +76,7 @@ impl Shell {
         self.edit_name.update(cx, |i, cx| i.set_text(&name, cx));
         self.edit_desc.update(cx, |i, cx| i.set_text(&description, cx));
         // On a phone the keyboard waits for a tap on the field that should change.
-        if !crate::mobile() {
+        if !engine::mobile() {
             let focus = self.edit_name.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
         }
@@ -177,8 +177,8 @@ impl Shell {
             Dialog::Keys => card.child(label("Keyboard shortcuts", 22., FontWeight::BOLD, theme::text())).child(super::keys::list()),
             Dialog::Forget => card
                 .child(label("Delete everything?", 22., FontWeight::BOLD, theme::text()))
-                .child(label(if crate::mobile() { FORGET_WHAT_PHONE } else { FORGET_WHAT }, 14., FontWeight::NORMAL, theme::soft()))
-                .child(label(if crate::mobile() { FORGET_KEEPS_PHONE } else { FORGET_KEEPS }, 14., FontWeight::NORMAL, theme::text_2()))
+                .child(label(if engine::mobile() { FORGET_WHAT_PHONE } else { FORGET_WHAT }, 14., FontWeight::NORMAL, theme::soft()))
+                .child(label(if engine::mobile() { FORGET_KEEPS_PHONE } else { FORGET_KEEPS }, 14., FontWeight::NORMAL, theme::text_2()))
                 .child(
                     div()
                         .flex()

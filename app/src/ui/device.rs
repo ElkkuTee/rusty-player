@@ -4,14 +4,13 @@ use std::time::Duration;
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, prelude::*};
 
-use super::settings::{group, row};
 use super::shell::Shell;
 use super::zoom::px;
 use super::{Model, label, theme};
-use crate::backend::Request;
-use crate::nav::Route;
-use crate::store::Prefs;
-use crate::system::Storage;
+use engine::backend::Request;
+use engine::nav::Route;
+use engine::store::Prefs;
+use engine::system::Storage;
 
 const NOT_ALLOWED: &str = "Android didn't allow it. Turn on Music and audio for Rusty Player in the phone's settings";
 
@@ -28,7 +27,6 @@ pub enum Space {
 pub struct Told {
     lit: bool,
     full: bool,
-    calm: bool,
 }
 
 fn size_text(bytes: u64) -> String {
@@ -56,7 +54,7 @@ fn ask_for_music() {
 impl Model {
     /// At the start and each time the app comes back, since songs come and go outside of it.
     pub(super) fn look_for_music(&mut self) {
-        if crate::mobile() && self.prefs.find_music && !self.files.adding {
+        if engine::mobile() && self.prefs.find_music && !self.files.adding {
             self.request(Request::FindFiles { first: false });
         }
     }
@@ -97,18 +95,15 @@ impl Model {
 
     pub(super) fn files_found(&mut self, new: usize, cx: &mut Context<Self>) {
         self.files.adding = false;
-        let text = if new == 0 { "No new music was found on this phone".into() } else { format!("{} found", crate::files::count(new)) };
+        let text = if new == 0 { "No new music was found on this phone".into() } else { format!("{} found", engine::files::count(new)) };
         self.show_notice(text, cx);
     }
 }
 
 impl Shell {
     pub(super) fn forget_told(&mut self, cx: &mut Context<Self>) {
-        if let Some(Told { calm, .. }) = self.phone_told.take()
-            && calm
-        {
-            cx.set_reduce_motion(false);
-        }
+        self.phone_told = None;
+        self.match_calm(cx);
     }
 
     /// Tells the phone what the settings about the screen ask for right now.
@@ -116,13 +111,10 @@ impl Shell {
         let m = self.model.read(cx);
         let p = &m.prefs;
         let reading = *m.history.current() == Route::Lyrics || self.lyrics.full;
-        let wanted = Told { lit: p.keep_lit && m.window_active && (reading || phone && m.side_open), full: p.full_screen, calm: p.save_battery };
+        let wanted = Told { lit: p.keep_lit && m.window_active && (reading || phone && m.side_open), full: p.full_screen };
         let before = self.phone_told.replace(wanted);
         if before == Some(wanted) {
             return;
-        }
-        if wanted.calm != before.is_some_and(|b| b.calm) {
-            cx.defer(move |cx| cx.set_reduce_motion(wanted.calm));
         }
         #[cfg(target_os = "android")]
         {
@@ -133,19 +125,13 @@ impl Shell {
         }
     }
 
-    pub(super) fn device_groups(&mut self, p: &Prefs, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let screen = [
-            self.switch_row("set-full", "Full screen", p.full_screen, |p| p.full_screen = !p.full_screen, cx),
-            self.switch_row("set-lit", "Keep screen on in the player and lyrics", p.keep_lit, |p| p.keep_lit = !p.keep_lit, cx),
-            self.switch_row("set-calm", "Battery saver", p.save_battery, |p| p.save_battery = !p.save_battery, cx),
-        ];
+    pub(super) fn find_music_control(&mut self, p: &Prefs, cx: &mut Context<Self>) -> AnyElement {
         let on = p.find_music;
-        let find = super::switch("set-find", on).debug_selector(|| "set-find".into()).on_click(cx.listener(move |this, _, _, cx| this.model.update(cx, |m, cx| m.set_find_music(!on, cx))));
-        let files = [row("Find music on this phone").child(find).into_any_element()];
-        vec![group("Screen", screen), group("Your files", files), self.storage_group(cx)]
+        super::switch("set-find", on).debug_selector(|| "set-find".into()).on_click(cx.listener(move |this, _, _, cx| this.model.update(cx, |m, cx| m.set_find_music(!on, cx)))).into_any_element()
     }
 
-    fn storage_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// Asks once how much room everything takes.
+    fn space_text(&mut self, of: fn(Storage) -> u64, cx: &mut Context<Self>) -> gpui::Div {
         let space = self.model.read(cx).space;
         if space == Space::Unknown {
             self.model.update(cx, |m, _| {
@@ -153,10 +139,16 @@ impl Shell {
                 m.request(Request::MeasureStorage);
             });
         }
-        let size = |of: fn(Storage) -> u64| {
-            let text = if let Space::Known(s) = space { size_text(of(s)) } else { "…".into() };
-            label(text, 14., gpui::FontWeight::NORMAL, theme::text_2()).flex_none()
-        };
+        let text = if let Space::Known(s) = space { size_text(of(s)) } else { "…".into() };
+        label(text, 14., gpui::FontWeight::MEDIUM, theme::soft()).flex_none()
+    }
+
+    pub(super) fn songs_size(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.space_text(|s| s.songs, cx).into_any_element()
+    }
+
+    pub(super) fn covers_control(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let size = self.space_text(|s| s.saved, cx);
         let clear = super::setup::quiet_button("set-clear", "Clear").debug_selector(|| "set-clear".into()).self_center().on_click(cx.listener(|this, _, _, cx| {
             this.model.update(cx, |m, cx| {
                 m.space = Space::Asked;
@@ -164,8 +156,7 @@ impl Shell {
                 cx.notify();
             })
         }));
-        let saved = gpui::div().flex().flex_none().items_center().gap(px(12.)).child(size(|s| s.saved)).child(clear);
-        group("Storage", [row("Added songs").child(size(|s| s.songs)).into_any_element(), row("Saved covers").child(saved).into_any_element()])
+        gpui::div().flex().flex_none().items_center().gap(px(12.)).child(size).child(clear).into_any_element()
     }
 }
 
@@ -185,9 +176,9 @@ mod tests {
         model.update(cx, |m, cx| {
             m.set_find_music(true, cx);
             assert!(matches!(rx.try_recv(), Ok(Request::FindFiles { first: true })));
-            let song = |uri: &str, found| crate::files::Song { uri: uri.into(), found, ..Default::default() };
-            m.handle(crate::backend::Msg::Files(vec![song("file:mine", false), song("file:found", true)]), cx);
-            m.handle(crate::backend::Msg::FilesFound(1), cx);
+            let song = |uri: &str, found| engine::files::Song { uri: uri.into(), found, ..Default::default() };
+            m.handle(engine::backend::Msg::Files(vec![song("file:mine", false), song("file:found", true)]), cx);
+            m.handle(engine::backend::Msg::FilesFound(1), cx);
             assert_eq!(m.notice.as_deref(), Some("1 song found"));
             m.set_find_music(false, cx);
             assert_eq!(m.files.list.len(), 1);

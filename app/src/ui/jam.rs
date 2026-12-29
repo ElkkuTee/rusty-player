@@ -3,9 +3,9 @@ use gpui::{AnyElement, App, Entity, FontWeight, IntoElement, ParentElement, Styl
 use super::zoom::px;
 use super::{Model, art, icon, label, theme};
 use super::touch::Hot as _;
-use crate::backend::Request;
-use crate::jam::api::{self, Jam, JamLink, Member, Mode};
-use crate::jam::worker::Action;
+use engine::backend::Request;
+use engine::jam::api::{self, Jam, JamLink, Member, Mode};
+use engine::jam::worker::Action;
 
 pub fn title(jam: &Jam) -> String {
     if jam.owner.name.is_empty() { "Jam".to_owned() } else { format!("{}'s Jam", jam.owner.name) }
@@ -158,7 +158,7 @@ pub fn people(n: usize) -> String {
 
 fn face(member: &Member, image: Option<std::sync::Arc<gpui::Image>>, size: f32) -> AnyElement {
     match image {
-        Some(i) => art(Some(i), px(size), px(size / 2.)),
+        Some(i) => art(Some(i), px(size), true),
         None => {
             let initial: String = member.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
             div()
@@ -310,7 +310,7 @@ fn offered(model: &Entity<Model>, host: Option<String>) -> gpui::Div {
                 .child(
                     div()
                         .id("jam-not-now")
-                        .size(px(if crate::mobile() { 36. } else { 24. }))
+                        .size(px(if engine::mobile() { 36. } else { 24. }))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -398,7 +398,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let mut m = Model::new(tx);
         m.playback.signed_in = Some(true);
-        (m.playback.health, m.playback.logged_in) = (crate::player::Health::Running, Some(true));
+        (m.playback.health, m.playback.logged_in) = (engine::player::Health::Running, Some(true));
         (m, rx)
     }
 
@@ -433,7 +433,7 @@ mod tests {
         let plays = |rx: &async_channel::Receiver<Request>| -> Vec<String> {
             std::iter::from_fn(|| rx.try_recv().ok())
                 .filter_map(|r| match r {
-                    Request::PlayIn(crate::start::Order { context, uris, track, .. }) => Some(format!("{context:?} {uris:?} {track}")),
+                    Request::PlayIn(engine::start::Order { context, uris, track, .. }) => Some(format!("{context:?} {uris:?} {track}")),
                     Request::Jam(a) => Some(format!("{a:?}")),
                     _ => None,
                 })
@@ -489,7 +489,7 @@ mod tests {
     fn the_held_queue_rests_while_a_jam_runs() {
         let (mut m, _rx) = model();
         m.jam_arrived(Some(live("tok")));
-        let held = crate::queue::Held { uri: "spotify:track:9".into(), name: String::new(), artists: String::new(), cover: None };
+        let held = engine::queue::Held { uri: "spotify:track:9".into(), name: String::new(), artists: String::new(), cover: None };
         m.queue_add(held.clone());
         assert!(m.held.items().is_empty());
         m.leave_jam();

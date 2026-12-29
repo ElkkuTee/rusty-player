@@ -325,7 +325,6 @@ fn paint(scene: &Scene, width: u32, height: u32, scale: f32) -> Painted {
         }
         Kind::Gradient => {}
         Kind::Picture(source) => match picture::load(source, width, height) {
-            picture::Loaded::Still(sheet) if moving && source.sways() => parts.push((vec![sheet], Motion::Sway { span: (0.09, 0.09), grow: 0.14, period: 36., from: 0., least: 1., beat: 1. })),
             picture::Loaded::Still(sheet) => still = sheet,
             picture::Loaded::Frames(sheets, ends) if moving => parts.push((sheets, Motion::Frames(ends))),
             picture::Loaded::Frames(sheets, _) => still = sheets.into_iter().next().unwrap_or(still),
@@ -630,7 +629,7 @@ pub(super) fn thumbnail(scene: &Scene, width: u32, height: u32) -> Sheet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::look::Theme;
+    use engine::look::Theme;
     use gpui::rgb;
 
     fn light(p: &Pixel<u8>) -> u32 {
@@ -638,7 +637,7 @@ mod tests {
     }
 
     fn still(theme: Theme, kind: Kind) -> Scene {
-        Scene::new(theme::palette(theme, None), kind, false)
+        Scene::new(theme::palette(theme), kind, false)
     }
 
     fn at_time(painted: &Painted, clock: f32) -> RgbaImage {
@@ -702,7 +701,7 @@ mod tests {
 
     #[test]
     fn a_song_colours_its_corner() {
-        let red = picture(&Scene::song(theme::palette(Theme::Night, None), rgb(0xc02020)), 100, 100);
+        let red = picture(&Scene::song(theme::palette(Theme::Night), rgb(0xc02020)), 100, 100);
         let (near, far) = (red.get_pixel(28, 16).0, red.get_pixel(97, 40).0);
         assert!(near[2] > far[2] + 30, "{near:?} {far:?}");
     }

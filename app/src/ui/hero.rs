@@ -9,7 +9,7 @@ use gpui::{AnimationExt, AnyElement, Bounds, Image, IntoElement, ParentElement, 
 use super::art;
 use super::shell::Shell;
 use super::zoom::{px, unpx};
-use crate::nav::Route;
+use engine::nav::Route;
 
 const FLY: Duration = Duration::from_millis(650);
 const WAIT: Duration = Duration::from_millis(700);
@@ -27,7 +27,7 @@ pub(super) enum Rank {
 struct Spot {
     bounds: Bounds<Pixels>,
     image: Option<Arc<Image>>,
-    radius: f32,
+    round: bool,
     rank: Rank,
     shown: f32,
 }
@@ -136,7 +136,7 @@ impl Heroes {
         let from = f.from.clone();
         let Some(to) = f.to.clone() else {
             let b = from.bounds;
-            return Some(div().absolute().left(b.origin.x).top(b.origin.y).child(art(from.image, b.size.width, px(from.radius))).into_any_element());
+            return Some(div().absolute().left(b.origin.x).top(b.origin.y).child(art(from.image, b.size.width, from.round)).into_any_element());
         };
         let image = to.image.clone().or(from.image.clone());
         Some(
@@ -153,7 +153,7 @@ impl Heroes {
                             .absolute()
                             .left(lerp(from.bounds.origin.x, to.bounds.origin.x))
                             .top(lerp(from.bounds.origin.y, to.bounds.origin.y))
-                            .child(art(image, size, px(from.radius + (to.radius - from.radius) * t))),
+                            .child(art(image, size, to.round)),
                     )
                 })
                 .into_any_element(),
@@ -162,7 +162,7 @@ impl Heroes {
 }
 
 impl Shell {
-    pub(super) fn hero(&self, key: impl Into<SharedString>, rank: Rank, image: Option<Arc<Image>>, size: f32, radius: f32) -> AnyElement {
+    pub(super) fn hero(&self, key: impl Into<SharedString>, rank: Rank, image: Option<Arc<Image>>, size: f32, round: bool) -> AnyElement {
         let key = key.into();
         let now = self.heroes.now.clone();
         let hidden = self.heroes.hidden(&key, rank);
@@ -171,12 +171,12 @@ impl Shell {
             .relative()
             .flex_none()
             .when(hidden, |d| d.opacity(0.))
-            .child(art(image, px(size), px(radius)))
+            .child(art(image, px(size), round))
             .child(
                 gpui::canvas(
                     move |bounds, window, _| {
                         let shown = shown(bounds, window.content_mask().bounds);
-                        now.borrow_mut().entry(key).or_default().push(Spot { bounds, image: spot_image, radius, rank, shown });
+                        now.borrow_mut().entry(key).or_default().push(Spot { bounds, image: spot_image, round, rank, shown });
                     },
                     |_, _, _, _| {},
                 )
@@ -206,7 +206,7 @@ mod tests {
         assert_eq!(shown(b(0., 0.), mask), 1.);
         assert_eq!(shown(b(0., 50.), mask), 0.5);
         assert_eq!(shown(b(0., 200.), mask), 0.);
-        let spot = |y: f32, rank| Spot { bounds: b(0., y), image: None, radius: 0., rank, shown: shown(b(0., y), mask) };
+        let spot = |y: f32, rank| Spot { bounds: b(0., y), image: None, round: false, rank, shown: shown(b(0., y), mask) };
         let spots = [spot(80., Rank::Header), spot(0., Rank::Card)];
         assert!(best(&spots, Some(gpui::point(px(50.), px(90.)))).is_some_and(|s| s.rank == Rank::Card));
         assert!(best(&spots, None).is_some_and(|s| s.rank == Rank::Card));

@@ -29,4 +29,4 @@ own = "Rusty Player is based on Rustify (https://github.com/fozenistaken/rustify
 body = rule.join("\n".join(titles) + "\n\n" + text for text, titles in texts.items())
 Path(output).parent.mkdir(parents=True, exist_ok=True)
 Path(output).write_text(own + rule + "Rusty Player contains these packages." + rule + body + "\n", "utf-8")
-print(f"{len(packages) - 1} packages, {len(texts)} licence texts")
+print(f"{sum(p['source'] is not None for p in packages)} packages, {len(texts)} licence texts")

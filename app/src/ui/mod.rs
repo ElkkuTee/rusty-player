@@ -36,13 +36,22 @@ macro_rules! primary {
 }
 
 pub mod add;
+mod covers;
 pub mod dialog;
-pub mod equalizer;
+pub mod dj;
+mod drifting;
+mod dial;
+mod homes;
+mod layouts;
+mod player_looks;
+mod quick;
+mod equalizer;
 mod device;
 mod files;
 mod phone;
 mod room;
 mod touch;
+mod ways;
 mod welcome;
 mod following;
 pub mod jam;
@@ -57,6 +66,8 @@ pub mod pages;
 pub mod pills;
 pub mod hero;
 mod lyrics;
+mod mixing;
+mod options;
 mod motion;
 mod picture;
 mod sky;
@@ -85,7 +96,7 @@ mod window_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Context, Div, Image, ImageFormat, IntoElement, ParentElement, Pixels, Rgba, Styled, div, img,
@@ -93,15 +104,15 @@ use gpui::{
 };
 use zoom::px;
 
-use crate::backend::{Msg, Request};
-use crate::cache::{COVER_SWEEP, Covers};
-use crate::nav::{History, Route};
-use crate::player::{Command, Event};
-use crate::player::soloist::Update;
-use crate::state::Playback;
-use crate::player::Position;
-use crate::web_api::player::{Device, Remote};
-use crate::web_api::library::{Card, Home, Library, Me, PageData, Profile, SearchResults, Track};
+use engine::backend::{Msg, Request};
+use covers::{COVER_SWEEP, Covers};
+use engine::nav::{History, Route};
+use engine::player::{Command, Event};
+use engine::player::soloist::Update;
+use engine::state::Playback;
+use engine::player::Position;
+use engine::web_api::player::{Device, Remote};
+use engine::web_api::library::{Card, Home, Library, Me, PageData, Profile, SearchResults, Track};
 
 const PENDING_PLAYLIST: &str = "spotify:playlist:pending:";
 
@@ -127,6 +138,13 @@ pub enum SideTab {
     Recent,
 }
 
+/// Something a menu asks of the window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ask {
+    Equalizer,
+    FullScreen,
+}
+
 const NOTICE_LETTERS_A_SECOND: u64 = 12;
 const VOLUME_ECHOES: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -149,7 +167,7 @@ pub struct Model {
     deaf_since: Option<Instant>,
     stuck: stuck::Stuck,
     waiting: Option<player_login::Waiting>,
-    on_phone: crate::backend::OnPhone,
+    on_phone: engine::backend::OnPhone,
     pub settings_tab: settings::Tab,
     pub add_open: bool,
     dismissed: Option<(gpui::Point<gpui::Pixels>, std::time::Instant)>,
@@ -163,19 +181,24 @@ pub struct Model {
     changes: HashMap<String, following::Change>,
     side_for_sheet: bool,
     pub go_to: Option<Route>,
+    asked: Option<Ask>,
+    /// Only the song is shown, over the whole window.
+    pub song_only: bool,
     pub unmute_to: Option<u8>,
     volume_asked: Option<Instant>,
     pub side_tab: SideTab,
-    pub prefs: crate::store::Prefs,
+    pub prefs: engine::store::Prefs,
     pub overlay_shown: bool,
+    /// Something fills the whole screen, so the mini player makes room.
+    pub overlay_away: bool,
     popup: popup::Waiting,
     sleep: Option<sleep::Sleep>,
     update: update::State,
     pub remote: Option<Remote>,
     pub devices: Vec<Device>,
     pub devices_error: Option<String>,
-    pub held: crate::queue::Queue,
-    pub jam: Option<crate::jam::api::Jam>,
+    pub held: engine::queue::Queue,
+    pub jam: Option<engine::jam::api::Jam>,
     pub jam_error: Option<String>,
     pub jam_signing_in: bool,
     pub jam_offer: Option<(String, Option<String>)>,
@@ -189,13 +212,17 @@ pub struct Model {
     starting: Option<starting::Starting>,
     skipping: Option<starting::Skipping>,
     /// What the person started last, with the songs around it.
-    list: Option<crate::start::Order>,
+    list: Option<engine::start::Order>,
     orders: u64,
+    mixing: mixing::Mixing,
+    /// Drift looks for its first songs.
+    tuning: Option<drifting::Drift>,
+    switching_genre: bool,
     members: HashMap<String, (String, HashSet<String>)>,
     notice_seq: u64,
     pub covers: Covers,
     tints: HashMap<String, Option<Rgba>>,
-    lyrics: HashMap<String, crate::lyrics::Found>,
+    lyrics: HashMap<String, engine::lyrics::Found>,
     sweeper: Option<gpui::Task<()>>,
     pub setup: setup::State,
     pub files: files::Files,
@@ -203,9 +230,7 @@ pub struct Model {
     requests: async_channel::Sender<Request>,
 }
 
-pub fn now_ms() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as f64
-}
+pub use engine::now_ms;
 
 fn image_format(bytes: &[u8]) -> ImageFormat {
     match bytes {
@@ -218,7 +243,7 @@ fn image_format(bytes: &[u8]) -> ImageFormat {
 
 impl Model {
     pub fn new(requests: async_channel::Sender<Request>) -> Self {
-        let prefs = crate::store::Prefs::load();
+        let prefs = engine::store::Prefs::load();
         Self {
             playback: Playback::default(),
             me: None,
@@ -252,11 +277,14 @@ impl Model {
             changes: Default::default(),
             side_for_sheet: false,
             go_to: None,
+            asked: None,
+            song_only: false,
             unmute_to: None,
             volume_asked: None,
             side_tab: SideTab::default(),
             prefs,
             overlay_shown: false,
+            overlay_away: false,
             popup: Default::default(),
             sleep: None,
             update: Default::default(),
@@ -278,6 +306,9 @@ impl Model {
             skipping: None,
             list: None,
             orders: 0,
+            mixing: mixing::Mixing::load(),
+            tuning: None,
+            switching_genre: false,
             members: HashMap::new(),
             notice_seq: 0,
             covers: Covers::default(),
@@ -295,13 +326,13 @@ impl Model {
         let _ = self.requests.try_send(r);
     }
 
-    pub fn queue_add(&mut self, item: crate::queue::Held) {
+    pub fn queue_add(&mut self, item: engine::queue::Held) {
         if self.plays_files() {
             self.send([Command::AddToQueue { uri: item.uri }]);
             return;
         }
         if self.jam_live() {
-            self.jam_do(crate::jam::worker::Action::Add(item.uri));
+            self.jam_do(engine::jam::worker::Action::Add(item.uri));
             return;
         }
         self.held.push(item);
@@ -320,8 +351,9 @@ impl Model {
         }
         let remaining = duration - self.playback.position_at(now);
         let current = self.playback.uri().map(str::to_owned);
-        if let Some(uri) = self.held.due(remaining, current.as_deref(), now) {
-            self.send([Command::AddToQueue { uri }]);
+        match self.held.due(remaining, current.as_deref(), now) {
+            Some(uri) => self.send([Command::AddToQueue { uri }]),
+            None => self.feed_mix(remaining, now),
         }
     }
 
@@ -352,6 +384,7 @@ impl Model {
                 self.held.add_skips(1);
                 self.send([Command::AddToQueue { uri }]);
             }
+            None if self.skip_in_mix() => {}
             None => self.skip(1),
         }
     }
@@ -365,18 +398,22 @@ impl Model {
     }
 
     pub fn skip_to(&mut self, index: usize) {
-        if index >= self.playback.upcoming.len() {
+        if index >= self.next_up().len() {
             return;
         }
         self.forget_start();
+        if self.jump_in_mix(index) {
+            return;
+        }
         if !self.starts_far(index) {
             self.skip(index + 1);
         }
-        self.playback.upcoming.drain(..=index);
+        let shown = self.playback.upcoming.len();
+        self.playback.upcoming.drain(..(index + 1).min(shown));
     }
 
     pub fn check_saved(&mut self, uri: String) {
-        if crate::files::is_file(&uri) {
+        if engine::files::is_file(&uri) {
             return;
         }
         match self.saved.get(&uri) {
@@ -403,7 +440,7 @@ impl Model {
         }
         let lone = context.is_none() && uris.len() == 1 && uris[0] == track;
         // Spotify refuses this search from Android. More by the artist comes after the song there.
-        if lone && !crate::mobile() && !self.prefs.autoplay_off && !self.jam_live() {
+        if lone && !engine::mobile() && !self.prefs.autoplay_off && !self.jam_live() {
             let sign_in = !self.prefs.radio_asked;
             if sign_in {
                 self.prefs.radio_asked = true;
@@ -426,14 +463,14 @@ impl Model {
     /// The player knows at once whether it is the active device. The Web API can be half a minute behind.
     fn plays_here(&self) -> bool {
         let p = &self.playback;
-        !self.plays_files() && p.is_active && p.health == crate::player::Health::Running && p.logged_in == Some(true)
+        !self.plays_files() && p.is_active && p.health == engine::player::Health::Running && p.logged_in == Some(true)
     }
 
     fn apply_remote(&mut self, r: Option<Remote>) {
         if self.plays_files() {
             return;
         }
-        let r = r.filter(|r| crate::MOBILE || !self.playback.is_this_device(&r.device) && !self.plays_here());
+        let r = r.filter(|r| engine::MOBILE || !self.playback.is_this_device(&r.device) && !self.plays_here());
         let was = self.remote.is_some();
         if let Some(r) = &r {
             let p = &mut self.playback;
@@ -456,13 +493,14 @@ impl Model {
                 }
                 self.tell(popup::Say::Song);
             }
+            self.mix_moved();
             self.sync_queue();
         } else if was {
-            if crate::mobile() {
+            if engine::mobile() {
                 // The player lost its song, and the music with it.
                 let position_ms = self.heard().1;
                 self.playback.position = Position { position_ms, timestamp_ms: now_ms(), ..self.playback.position };
-                self.playback.status = crate::player::Status::Paused;
+                self.playback.status = engine::player::Status::Paused;
             }
             self.send([Command::GetState]);
         }
@@ -489,7 +527,7 @@ impl Model {
         let url = url.to_owned();
         self.tints.insert(url.clone(), None);
         cx.spawn(async move |this, cx| {
-            let tint = cx.background_executor().spawn(async move { crate::tint::of(&image.bytes) }).await;
+            let tint = cx.background_executor().spawn(async move { engine::tint::of(&image.bytes).map(|[r, g, b]| Rgba { r, g, b, a: 1. }) }).await;
             this.update(cx, |m, cx| {
                 m.tints.insert(url, tint);
                 cx.notify();
@@ -500,8 +538,8 @@ impl Model {
         None
     }
 
-    pub fn want_lyrics(&mut self) -> Option<crate::lyrics::Found> {
-        use crate::lyrics::{Found, Song};
+    pub fn want_lyrics(&mut self) -> Option<engine::lyrics::Found> {
+        use engine::lyrics::{Found, Song};
         let seconds = (self.front_long() / 1000.).round() as u64;
         let item = self.front()?;
         if let Some(found) = self.lyrics.get(&item.uri) {
@@ -527,7 +565,7 @@ impl Model {
             self.history.back();
             self.go_to = Some(self.history.current().clone());
         } else {
-            self.lyrics.retain(|_, found| *found != crate::lyrics::Found::Failed);
+            self.lyrics.retain(|_, found| *found != engine::lyrics::Found::Failed);
             self.go_to = Some(Route::Lyrics);
         }
     }
@@ -573,7 +611,7 @@ impl Model {
         let route = self.history.current().clone();
         match &route {
             Route::Home => self.request(Request::LoadHome),
-            Route::Search(_) | Route::Settings | Route::Lyrics => {}
+            Route::Library | Route::Drift | Route::NextUp | Route::Search(_) | Route::Settings | Route::Lyrics => {}
             Route::Profile => {
                 self.profile_error = None;
                 self.request(Request::LoadProfile);
@@ -611,7 +649,7 @@ impl Model {
     }
 
     pub fn set_saved(&mut self, uri: String, now: bool) {
-        if crate::files::is_file(&uri) {
+        if engine::files::is_file(&uri) {
             return;
         }
         self.saved.insert(uri.clone(), now);
@@ -711,7 +749,7 @@ impl Model {
     }
 
     fn open_side_for_sheet(&mut self) {
-        if !self.side_open {
+        if !self.side_open && !layouts::floats() {
             self.side_open = true;
             self.side_for_sheet = true;
         }
@@ -739,6 +777,46 @@ impl Model {
             if tab == SideTab::Recent {
                 self.request(Request::LoadHome);
             }
+        }
+    }
+
+    pub fn ask(&mut self, what: Ask) {
+        self.asked = Some(what);
+    }
+
+    /// Whether the person sees which songs come next.
+    pub fn next_shown(&self) -> bool {
+        match layouts::kind() {
+            layouts::Kind::Library if layouts::next_fits() => !self.prefs.next_away,
+            layouts::Kind::Library | layouts::Kind::Stage => *self.history.current() == Route::NextUp,
+            layouts::Kind::Tiles => true,
+            layouts::Kind::Calm | layouts::Kind::Glass => self.side_open && self.side_tab == SideTab::Queue,
+        }
+    }
+
+    pub fn toggle_next(&mut self) {
+        match layouts::kind() {
+            layouts::Kind::Library if layouts::next_fits() => {
+                self.prefs.next_away = !self.prefs.next_away;
+                self.prefs.save();
+            }
+            layouts::Kind::Library | layouts::Kind::Stage => self.go_to = Some(Route::NextUp),
+            layouts::Kind::Tiles => {}
+            layouts::Kind::Calm | layouts::Kind::Glass => self.show_side(SideTab::Queue),
+        }
+    }
+
+    /// The cover of the player leads to the song: in the side panel, or alone in the window.
+    pub fn show_song(&mut self) {
+        if layouts::shows_next() { self.song_only = true } else { self.show_side(SideTab::Playing) }
+    }
+
+    pub fn open_jam(&mut self) {
+        if !self.devices_open {
+            self.toggle_devices();
+        }
+        if self.jam.is_none() {
+            self.start_jam(None);
         }
     }
 
@@ -785,7 +863,7 @@ impl Model {
         for c in self.library.iter_mut().flat_map(|l| l.playlists.iter_mut()).filter(|c| c.uri == uri) {
             c.public = Some(public);
         }
-        let changes = crate::web_api::library::PlaylistChanges { public: Some(public), ..Default::default() };
+        let changes = engine::web_api::library::PlaylistChanges { public: Some(public), ..Default::default() };
         self.request(Request::UpdatePlaylist(uri.to_owned(), changes));
     }
 
@@ -896,7 +974,7 @@ impl Model {
                 self.resume_after_restart(&ev);
                 let changed = self.playback.apply(ev);
                 if self.playback.logged_in == Some(true) {
-                    self.connect_done();
+                    self.setup.tried_again = false;
                 }
                 match self.plays_here() {
                     true => self.remote = None,
@@ -910,6 +988,7 @@ impl Model {
                 if tells_volume && self.volume_asked.is_some_and(|t| t.elapsed() < VOLUME_ECHOES) {
                     self.playback.volume = volume;
                 }
+                self.mix_moved();
                 self.sync_queue();
                 if changed {
                     self.tell(popup::Say::Song);
@@ -927,7 +1006,7 @@ impl Model {
             Msg::FilesFound(new) => self.files_found(new, cx),
             Msg::Storage(space) => self.space = device::Space::Known(space),
             Msg::Player(Update::Health(h)) => {
-                if h == crate::player::Health::Starting {
+                if h == engine::player::Health::Starting {
                     (self.playback.logged_in, self.playback.is_active) = (None, false);
                     self.playback.other_account = false;
                 }
@@ -936,12 +1015,15 @@ impl Model {
                     self.waiting = None;
                 }
             }
+            Msg::DriftSongs { genre, songs, last } => self.drift_songs(genre, songs, last, cx),
+            Msg::GenreSwitched(switched) => self.genre_switched(switched, cx),
             Msg::Started(id) => self.started(id),
             Msg::NotStarted(id, text) => self.not_started(id, text, cx),
             Msg::Player(Update::OtherAccount(other)) => self.other_account(other, cx),
             Msg::Player(Update::PairingEnded(why)) => {
                 self.pairing_ended(why, cx);
             }
+            Msg::PlayerSignInFailed => self.playback.pairing_ended = true,
             Msg::Lyrics(uri, found) => {
                 self.lyrics.insert(uri, found);
             }
@@ -954,7 +1036,7 @@ impl Model {
                 let was = self.signed_in();
                 let by_hand = std::mem::take(&mut self.setup.signing_in);
                 self.playback.signed_in = Some(signed_in);
-                self.playback.auth_error = error;
+                self.playback.auth_error = error.map(|e| self.explain_sign_in(e));
                 if by_hand && signed_in {
                     self.signed_in_by_hand();
                 }
@@ -1004,9 +1086,11 @@ impl Model {
                 if !matches!(route, Route::Liked) && self.history.current() == &route && !self.saved.contains_key(&data.header.uri) {
                     self.check_saved(data.header.uri.clone());
                 }
-                self.pages.insert(route, data);
+                self.pages.insert(route.clone(), data);
+                self.mix_page_arrived(&route);
             }
             Msg::PageFailed(route, e) => {
+                self.mix_page_failed(&route);
                 self.page_errors.insert(route, e);
             }
             Msg::Home(h) => {
@@ -1064,7 +1148,7 @@ impl Model {
             msg @ (Msg::Met(_) | Msg::InstallProgress(_) | Msg::PlayerInstalled(_) | Msg::KeySaved(_) | Msg::Forgotten(_)) => {
                 match &msg {
                     Msg::KeySaved(Ok(())) => self.show_notice("Player key saved. The player starts again with it".into(), cx),
-                    Msg::Forgotten(Ok(())) => self.show_notice(format!("Everything is deleted from this {}", if crate::mobile() { "phone" } else { "PC" }), cx),
+                    Msg::Forgotten(Ok(())) => self.show_notice(format!("Everything is deleted from this {}", if engine::mobile() { "phone" } else { "PC" }), cx),
                     Msg::Forgotten(Err(e)) => self.show_notice(format!("The player's data is still here. {e}"), cx),
                     _ => {}
                 }
@@ -1109,8 +1193,10 @@ pub fn icon(name: &str, size: f32, color: Rgba) -> impl IntoElement {
     svg().path(format!("icons/{name}.svg")).size(px(size)).flex_none().text_color(color)
 }
 
-pub fn art(image: Option<Arc<Image>>, size: Pixels, radius: Pixels) -> AnyElement {
+/// A cover, whole and square with small corners. A picture of a person is round.
+pub fn art(image: Option<Arc<Image>>, size: Pixels, round: bool) -> AnyElement {
     use gpui::StyledImage;
+    let radius = if round { size / 2. } else { px(theme::corner(zoom::unpx(size))) };
     let frame = div().size(size).flex_none().rounded(radius).bg(theme::raised());
     match image {
         // Without its own shape gpui gives it that of the picture, and a tall photo sticks out.
@@ -1128,7 +1214,7 @@ pub struct Tip(gpui::SharedString);
 impl gpui::Render for Tip {
     fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
         // A finger can't point at something without pressing it.
-        if crate::mobile() {
+        if engine::mobile() {
             return div();
         }
         div().px(px(10.)).py(px(5.)).rounded(px(10.)).bg(theme::selected()).child(label(self.0.clone(), 12., gpui::FontWeight::SEMIBOLD, theme::text()))

@@ -9,7 +9,7 @@ use super::overlay::{native, show_app, window_of};
 use super::player_bar::PlayerBar;
 use super::zoom::px;
 use super::{Model, art, label, theme};
-use crate::look::{Place, PopupStyle};
+use engine::look::{Place, PopupStyle};
 
 const MARGIN: f32 = 16.;
 const EDGE: f32 = 16.;
@@ -48,16 +48,13 @@ fn shape(style: PopupStyle) -> Shape {
 }
 
 fn is_low(place: Place) -> bool {
-    matches!(place, Place::BottomLeft | Place::BottomMiddle | Place::BottomRight)
+    place.at().1 == 1.
 }
 
 fn spot(place: Place, size: Size<Pixels>, area: Bounds<Pixels>, inset: Pixels) -> Bounds<Pixels> {
-    let x = match place {
-        Place::TopLeft | Place::BottomLeft => area.left() + inset,
-        Place::TopMiddle | Place::BottomMiddle => area.center().x - size.width / 2.,
-        Place::TopRight | Place::BottomRight => area.right() - size.width - inset,
-    };
-    let y = if is_low(place) { area.bottom() - size.height - inset } else { area.top() + inset };
+    let (across, down) = place.at();
+    let x = area.left() + inset + (area.size.width - size.width - inset * 2.) * across;
+    let y = area.top() + inset + (area.size.height - size.height - inset * 2.) * down;
     Bounds { origin: point(x, y), size }
 }
 
@@ -87,7 +84,7 @@ pub(super) fn follow(model: &Entity<Model>, cx: &mut App) {
 }
 
 fn show(model: &Entity<Model>, say: Say, cx: &mut App) {
-    if say != Say::Test && !cfg!(test) && crate::system::screen_is_taken() {
+    if say != Say::Test && !cfg!(test) && engine::system::screen_is_taken() {
         return;
     }
     let set = model.read(cx).prefs.popup.clone();
@@ -187,7 +184,7 @@ impl Popup {
             Some(i) => (i.name().to_owned(), i.artists()),
             None => ("Rusty Player".to_owned(), "New songs show up here".to_owned()),
         };
-        let (side, round, pad) = if slim { (38., 19., 8.) } else { (60., 14., 12.) };
+        let (side, pad) = if slim { (38., 8.) } else { (60., 12.) };
         let names = div()
             .id("popup-names")
             .flex_1()
@@ -206,7 +203,7 @@ impl Popup {
             .items_center()
             .gap(px(12.))
             .cursor_pointer()
-            .child(art(cover, px(side), px(round)))
+            .child(art(cover, px(side), false))
             .child(names)
             .on_click(|_, _, cx| cx.defer(show_app));
         let end = match item {

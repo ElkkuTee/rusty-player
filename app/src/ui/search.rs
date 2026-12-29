@@ -8,9 +8,9 @@ use super::shell::Shell;
 use super::zoom::px;
 use super::{icon, label, theme};
 use super::touch::Hot as _;
-use crate::backend::Request;
-use crate::nav::Route;
-use crate::web_api::library::{Card, SearchResults};
+use engine::backend::Request;
+use engine::nav::Route;
+use engine::web_api::library::{Card, SearchResults};
 
 const FIELD_W: f32 = 600.;
 const FIELD_H: f32 = 60.;
@@ -48,7 +48,7 @@ impl Shell {
     pub(super) fn visit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let here = matches!(self.model.read(cx).history.current(), Route::Search(_));
         let behind = super::room::phone() && std::mem::take(&mut self.lib_open);
-        if !crate::mobile() || here && !behind {
+        if !engine::mobile() || here && !behind {
             self.open_search(window, cx);
         } else if !here {
             self.go(Route::Search(String::new()), cx);
@@ -129,7 +129,7 @@ impl Shell {
                 .relative()
                 .h(px(40.))
                 .pl(px(18.))
-                .pr(px(if crate::mobile() { 4. } else { 8. }))
+                .pr(px(if engine::mobile() { 4. } else { 8. }))
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -146,7 +146,7 @@ impl Shell {
                 .child(
                     div()
                         .id(("search-forget", i))
-                        .size(px(if crate::mobile() { 32. } else { 24. }))
+                        .size(px(if engine::mobile() { 32. } else { 24. }))
                         .flex()
                         .items_center()
                         .justify_center()

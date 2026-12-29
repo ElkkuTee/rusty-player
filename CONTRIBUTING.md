@@ -44,7 +44,7 @@ If you don't have a phone with you, set `RUSTY_PLAYER_PHONE=411x891` and use `ca
 
 ## How to release
 
-1. Raise `version` in `app/Cargo.toml` and run `cargo check`.
+1. Raise `version` in `Cargo.toml` and run `cargo check`.
 2. Write what's new in `docs/release-notes.md`.
 3. Try it yourself first, because everyone gets the update.
 4. Commit it and push a tag with the same number.
@@ -69,12 +69,16 @@ The Android app needs a signing key. Run `packaging/new-android-key.ps1` once an
 | What | Where |
 |---|---|
 | Pages and panels | `app/src/ui/` |
+| Layouts | `app/src/ui/layouts/`, one file each. A new one needs a line in `engine/src/look.rs` and in `layouts/mod.rs` |
+| Settings | One line each in `app/src/ui/options.rs`. They are saved by `engine/src/store.rs` |
 | Phone and tablet layout | `room.rs`, `phone.rs` and `touch.rs` in `app/src/ui/` |
-| Spotify | `app/src/backend.rs`, `app/src/web_api/`, `app/src/player/` |
-| Your own files | `app/src/files/` |
-| Jams and similar songs | `app/src/jam/` |
-| Equalizer | `app/src/effects/` |
-| Settings | `app/src/store.rs` |
-| Updates | `app/src/update.rs` |
+| Everything below has no windows and no colours | `engine/src/` |
+| Spotify | `backend.rs`, `web_api/`, `player/` |
+| Shuffle and the queue | `mix.rs`, `queue.rs` |
+| Drift | `drift.rs` |
+| Your own files | `files/` |
+| Jams and similar songs | `jam/` |
+| Equalizer | `effects/` |
+| Updates | `update.rs` |
 | Android only | `app/src/android.rs`, `android/` |
 | Builds | `packaging/`, `.github/workflows/build.yml` |

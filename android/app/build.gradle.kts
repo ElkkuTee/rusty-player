@@ -6,7 +6,7 @@ plugins {
 fun given(name: String) = providers.gradleProperty(name).get()
 
 val version = Regex("""(?m)^version = "(\d+)\.(\d+)\.(\d+)"""")
-    .find(rootProject.file("../app/Cargo.toml").readText())!!
+    .find(rootProject.file("../Cargo.toml").readText())!!
     .groupValues.drop(1).map { it.toInt() }
 val keystore = System.getenv("ANDROID_KEYSTORE")
 

@@ -1,0 +1,82 @@
+# The radio dial of Drift. One line is one genre: its name, a bar, and artists that people know from it.
+# Neighbours on the dial have to fit each other, and the last line sits next to the first one.
+# To add a genre, put its line between two that sound close to it. The tests check the rest.
+Pop | Dua Lipa; Harry Styles; Taylor Swift; Ed Sheeran; Ariana Grande; Olivia Rodrigo; Sabrina Carpenter; Miley Cyrus; Katy Perry; Adele; Bruno Mars; Billie Eilish
+Dance pop | Lady Gaga; Rihanna; Kylie Minogue; Robyn; Zara Larsson; Ava Max; Becky Hill; Jess Glynne; Clean Bandit; Galantis; Tove Lo; Kesha
+Eurodance | Eiffel 65; Haddaway; Culture Beat; Corona; 2 Unlimited; Snap!; La Bouche; Vengaboys; Aqua; Cascada; Darude; Alice Deejay
+Trance | Armin van Buuren; Tiësto; Above & Beyond; Paul van Dyk; ATB; Ferry Corsten; Gareth Emery; Cosmic Gate; Aly & Fila; Dash Berlin; Super8 & Tab; Markus Schulz
+Techno | Charlotte de Witte; Amelie Lens; Adam Beyer; Carl Cox; Jeff Mills; Nina Kraviz; Maceo Plex; Anyma; Tale Of Us; Reinier Zonneveld; Enrico Sangiuliano; ANNA
+House | Frankie Knuckles; Fisher; Chris Lake; Duke Dumont; MK; Purple Disco Machine; Masters At Work; Crystal Waters; Robin S; Gorgon City; Dom Dolla; John Summit
+Deep house | Ben Böhmer; Lane 8; Yotto; Nora En Pure; Black Coffee; Claptone; Kölsch; Larry Heard; Hot Since 82; Tinlicker; RÜFÜS DU SOL; Moodymann
+UK garage | Craig David; Artful Dodger; MJ Cole; Sweet Female Attitude; Daniel Bedingfield; Shanks & Bigfoot; DJ Luck & MC Neat; Interplanetary Criminal; Sammy Virji; Conducta; T2; El-B
+Drum and bass | Pendulum; Chase & Status; Sub Focus; Netsky; Wilkinson; Sigma; High Contrast; Hybrid Minds; Dimension; LTJ Bukem; Roni Size; Camo & Krooked
+Dubstep | Skrillex; Benga; Skream; Rusko; Flux Pavilion; Doctor P; Excision; Virtual Riot; Digital Mystikz; Subtronics; Zomboy; Knife Party
+Hardstyle | Headhunterz; Wildstylez; Brennan Heart; Sub Zero Project; D-Block & S-te-Fan; Da Tweekaz; Coone; Noisecontrollers; Sefa; Ran-D; Rebelion; Wasted Penguinz
+Phonk | Kordhell; DVRST; Ghostface Playa; Pharmacist; Freddie Dredd; INTERWORLD; MoonDeity; Hensonn; PlayaPhonk; SHADXWBXRN; Soudiere; DJ Smokey
+Trap | Travis Scott; Future; Migos; Gucci Mane; 21 Savage; Playboi Carti; Young Thug; Lil Uzi Vert; Gunna; T.I.; Metro Boomin; Waka Flocka Flame
+Hip hop | Kendrick Lamar; Drake; J. Cole; Eminem; Kanye West; JAY-Z; Nicki Minaj; Missy Elliott; 50 Cent; Lil Wayne; Megan Thee Stallion; Tyler, The Creator
+Boom bap | Nas; Wu-Tang Clan; Mobb Deep; Gang Starr; The Notorious B.I.G.; Pete Rock; Big L; Black Moon; KRS-One; Method Man; Raekwon; Joey Bada$$
+Jazz rap | A Tribe Called Quest; Digable Planets; Guru; De La Soul; Us3; The Pharcyde; The Roots; Mick Jenkins; Loyle Carner; Noname; Saba; Common
+Lo-fi beats | Nujabes; J Dilla; Jinsang; Idealism; potsu; Kupla; Tomppabeats; eevee; bsd.u; Philanthrope; Saib; wun two
+Trip hop | Massive Attack; Portishead; Tricky; Morcheeba; Sneaker Pimps; Hooverphonic; Thievery Corporation; DJ Shadow; UNKLE; Lamb; Zero 7; Moloko
+Chillout | Bonobo; Tycho; Röyksopp; Air; Nightmares On Wax; Emancipator; Kiasmos; ODESZA; Moby; Four Tet; Jon Hopkins; Caribou
+Ambient | Brian Eno; Aphex Twin; Stars Of The Lid; Harold Budd; Biosphere; Hiroshi Yoshimura; Boards of Canada; Tim Hecker; Loscil; Grouper; William Basinski; Gas
+Modern classical | Ludovico Einaudi; Max Richter; Nils Frahm; Ólafur Arnalds; Yann Tiersen; Philip Glass; Jóhann Jóhannsson; Hania Rani; Dustin O'Halloran; Joep Beving; Goldmund; Arvo Pärt
+Classical | Johann Sebastian Bach; Ludwig van Beethoven; Wolfgang Amadeus Mozart; Frédéric Chopin; Claude Debussy; Pyotr Ilyich Tchaikovsky; Antonio Vivaldi; Jean Sibelius; Franz Schubert; Erik Satie; Johannes Brahms; Sergei Rachmaninoff
+Film music | Hans Zimmer; John Williams; Ennio Morricone; Howard Shore; James Horner; Danny Elfman; Joe Hisaishi; Alexandre Desplat; Ludwig Göransson; Alan Silvestri; Thomas Newman; Vangelis
+Game music | C418; Koji Kondo; Nobuo Uematsu; Toby Fox; Lena Raine; Jeremy Soule; Darren Korb; Christopher Larkin; Austin Wintory; Gareth Coker; Mick Gordon; ConcernedApe
+Anime | LiSA; Aimer; ASIAN KUNG-FU GENERATION; FLOW; Linked Horizon; Eve; YOASOBI; TK from Ling tosite sigure; RADWIMPS; UVERworld; KANA-BOON; MAN WITH A MISSION
+J-pop | Kenshi Yonezu; Hikaru Utada; Official HIGE DANdism; Ado; Fujii Kaze; Perfume; King Gnu; Aimyon; Vaundy; Kyary Pamyu Pamyu; back number; Creepy Nuts
+City pop | Mariya Takeuchi; Tatsuro Yamashita; Anri; Miki Matsubara; Taeko Onuki; Junko Ohashi; Toshiki Kadomatsu; Momoko Kikuchi; Meiko Nakahara; Tomoko Aran; Hiroshi Sato; Takako Mamiya
+K-pop | BTS; BLACKPINK; TWICE; Stray Kids; NewJeans; aespa; SEVENTEEN; Red Velvet; EXO; LE SSERAFIM; ATEEZ; IU
+R&B | The Weeknd; SZA; Beyoncé; Usher; Frank Ocean; Summer Walker; Brent Faiyaz; H.E.R.; Alicia Keys; Aaliyah; Mary J. Blige; Kehlani
+Neo soul | Erykah Badu; D'Angelo; Lauryn Hill; Jill Scott; Maxwell; Hiatus Kaiyote; Jordan Rakei; Tom Misch; Anderson .Paak; Cleo Sol; Snoh Aalegra; Musiq Soulchild
+Soul | Aretha Franklin; Marvin Gaye; Otis Redding; Stevie Wonder; Al Green; Sam Cooke; Bill Withers; Etta James; The Temptations; Curtis Mayfield; Charles Bradley; Leon Bridges
+Funk | James Brown; Parliament; Funkadelic; Sly & The Family Stone; The Meters; Kool & The Gang; Rick James; Vulfpeck; Bootsy Collins; Ohio Players; Cameo; Zapp
+Disco | Donna Summer; CHIC; Bee Gees; Gloria Gaynor; Sister Sledge; Earth, Wind & Fire; Boney M.; ABBA; KC & The Sunshine Band; Diana Ross; The Trammps; Sylvester
+Afrobeat | Fela Kuti; Tony Allen; Antibalas; Seun Kuti; Ebo Taylor; Mulatu Astatke; William Onyeabor; Orlando Julius; K. Frimpong; Newen Afrobeat; Pat Thomas; Femi Kuti
+Afrobeats | Burna Boy; Wizkid; Rema; Tems; Davido; Asake; Ayra Starr; Tiwa Savage; Omah Lay; CKay; Fireboy DML; Mr Eazi
+Amapiano | Kabza De Small; DJ Maphorisa; Uncle Waffles; Tyler ICU; DBN Gogo; Focalistic; Musa Keys; Major League Djz; Young Stunna; Kelvin Momo; Vigro Deep; Mas Musiq
+Dancehall | Sean Paul; Vybz Kartel; Popcaan; Shenseea; Spice; Beenie Man; Shaggy; Mavado; Konshens; Buju Banton; Elephant Man; Skillibeng
+Reggae | Bob Marley & The Wailers; Peter Tosh; Jimmy Cliff; Toots & The Maytals; Burning Spear; Gregory Isaacs; Dennis Brown; Damian Marley; Chronixx; Protoje; Steel Pulse; Koffee
+Ska | The Specials; Madness; The Skatalites; Reel Big Fish; The Selecter; The Mighty Mighty Bosstones; Less Than Jake; Desmond Dekker; Streetlight Manifesto; The Interrupters; Bad Manners; Prince Buster
+Reggaeton | Bad Bunny; Daddy Yankee; J Balvin; KAROL G; Don Omar; Ozuna; Rauw Alejandro; Wisin & Yandel; Feid; Tego Calderón; Ivy Queen; Anuel AA
+Latin pop | Shakira; Luis Fonsi; Enrique Iglesias; ROSALÍA; Ricky Martin; Camilo; Juanes; Sebastián Yatra; Carlos Vives; Danna; Paulina Rubio; Jesse & Joy
+Salsa | Marc Anthony; Celia Cruz; Héctor Lavoe; Rubén Blades; Willie Colón; Oscar D'León; El Gran Combo De Puerto Rico; Joe Arroyo; Fania All Stars; Grupo Niche; Gilberto Santa Rosa; Buena Vista Social Club
+Bossa nova | João Gilberto; Antônio Carlos Jobim; Astrud Gilberto; Stan Getz; Sérgio Mendes; Vinícius de Moraes; Nara Leão; Elis Regina; Marcos Valle; Bebel Gilberto; Luiz Bonfá; Baden Powell
+Jazz | Miles Davis; John Coltrane; Dave Brubeck; Bill Evans; Thelonious Monk; Herbie Hancock; Chet Baker; Charles Mingus; Kamasi Washington; Wayne Shorter; Art Blakey; Esbjörn Svensson Trio
+Swing | Ella Fitzgerald; Duke Ellington; Count Basie; Benny Goodman; Louis Armstrong; Frank Sinatra; Glenn Miller; Billie Holiday; Artie Shaw; Nat King Cole; Louis Prima; Michael Bublé
+Electro swing | Parov Stelar; Caravan Palace; Jamie Berry; Caro Emerald; Swingrowers; The Correspondents; Tape Five; Wolfgang Lohr; AronChupa; Chinese Man; ProleteR; Dimie Cat
+Blues | B.B. King; Muddy Waters; Howlin' Wolf; John Lee Hooker; Buddy Guy; Stevie Ray Vaughan; Robert Johnson; Gary Clark Jr.; Joe Bonamassa; Bonnie Raitt; Albert King; Keb' Mo'
+Rock and roll | Elvis Presley; Chuck Berry; Little Richard; Buddy Holly; Jerry Lee Lewis; Fats Domino; Eddie Cochran; Bill Haley & His Comets; Roy Orbison; The Everly Brothers; Ritchie Valens; Wanda Jackson
+Classic rock | The Beatles; The Rolling Stones; Fleetwood Mac; Queen; Pink Floyd; Led Zeppelin; Eagles; The Who; Creedence Clearwater Revival; Dire Straits; The Doors; Bruce Springsteen
+Country | Johnny Cash; Dolly Parton; Luke Combs; Chris Stapleton; Willie Nelson; Kacey Musgraves; Morgan Wallen; Shania Twain; Zach Bryan; George Strait; Carrie Underwood; Garth Brooks
+Americana | Tyler Childers; Jason Isbell; Sturgill Simpson; Brandi Carlile; Lucinda Williams; Gillian Welch; John Prine; Colter Wall; Wilco; Emmylou Harris; Nathaniel Rateliff & The Night Sweats; Margo Price
+Folk | Bob Dylan; Joni Mitchell; Simon & Garfunkel; Joan Baez; Nick Drake; Leonard Cohen; Cat Stevens; Pete Seeger; Woody Guthrie; Vashti Bunyan; Fairport Convention; Townes Van Zandt
+Indie folk | Bon Iver; Fleet Foxes; Sufjan Stevens; Iron & Wine; First Aid Kit; The Lumineers; Noah Kahan; Phoebe Bridgers; Big Thief; José González; Hozier; Of Monsters and Men
+Finnish pop | Vesala; Robin Packalen; Anna Puu; Sanni; Antti Tuisku; BEHM; Chisu; Haloo Helsinki!; Kaija Koo; PMMP; Mirella; Käärijä
+Iskelmä | Olavi Virta; Kari Tapio; Katri Helena; Paula Koivuniemi; Topi Sorsakoski; Tapio Rautavaara; Jari Sillanpää; Lea Laven; Juha Tapio; Arja Koriseva; Suvi Teräsniska; Matti ja Teppo
+Finnish rap | Cheek; JVG; Gettomasa; Kube; Fintelligens; Asa; Elastinen; Paperi T; Ruudolf; Pyhimys; Sexmane; Palefade
+Finnish rock | Eppu Normaali; Hassisen Kone; Yö; Popeda; J. Karjalainen; Juice Leskinen; Leevi and the Leavings; Dingo; CMX; Ismo Alanko; Kolmas Nainen; Apulanta
+Finnish metal | Children Of Bodom; Amorphis; Stam1na; Sentenced; Insomnium; Mokoma; Kotiteollisuus; Ensiferum; Wintersun; Lordi; Finntroll; Swallow The Sun
+Metal | Metallica; Iron Maiden; Black Sabbath; Slayer; Judas Priest; Megadeth; Pantera; Gojira; Mastodon; Motörhead; Opeth; Ghost
+Symphonic metal | Nightwish; Epica; Within Temptation; Kamelot; Delain; Tarja; Sonata Arctica; Xandria; Therion; Apocalyptica; After Forever; Leaves' Eyes
+Metalcore | Bring Me The Horizon; Killswitch Engage; Architects; Parkway Drive; Bad Omens; Spiritbox; Trivium; As I Lay Dying; While She Sleeps; Motionless In White; August Burns Red; Wage War
+Nu metal | Linkin Park; Korn; Slipknot; System Of A Down; Limp Bizkit; Deftones; Papa Roach; P.O.D.; Disturbed; Static-X; Mudvayne; Staind
+Hard rock | AC/DC; Guns N' Roses; Aerosmith; Van Halen; Deep Purple; KISS; Hanoi Rocks; Foo Fighters; Scorpions; Whitesnake; Royal Blood; Halestorm
+Grunge | Nirvana; Pearl Jam; Soundgarden; Alice In Chains; Stone Temple Pilots; Mudhoney; Screaming Trees; Hole; Mother Love Bone; Temple Of The Dog; Mad Season; Melvins
+Alternative rock | Radiohead; Red Hot Chili Peppers; The Smashing Pumpkins; Muse; Pixies; R.E.M.; Placebo; Weezer; Queens of the Stone Age; Garbage; Jane's Addiction; The Cranberries
+Punk | Ramones; The Clash; Sex Pistols; Dead Kennedys; Bad Religion; NOFX; Misfits; IDLES; Buzzcocks; Black Flag; Pennywise; Social Distortion
+Pop punk | blink-182; Green Day; Sum 41; The Offspring; Paramore; All Time Low; Neck Deep; Good Charlotte; Simple Plan; New Found Glory; Avril Lavigne; State Champs
+Emo | My Chemical Romance; Fall Out Boy; Jimmy Eat World; Taking Back Sunday; American Football; Dashboard Confessional; The Used; Brand New; Panic! At The Disco; Sunny Day Real Estate; Hawthorne Heights; Thursday
+Post-punk | Joy Division; Siouxsie and the Banshees; The Cure; Gang Of Four; Wire; Bauhaus; Fontaines D.C.; Molchat Doma; Interpol; Television; The Fall; Protomartyr
+New wave | Talking Heads; Blondie; Duran Duran; The Police; The B-52's; The Cars; Devo; Tears For Fears; Simple Minds; Eurythmics; a-ha; Soft Cell
+Synthwave | The Midnight; Kavinsky; Gunship; FM-84; Timecop1983; Carpenter Brut; Perturbator; Com Truise; Lazerhawk; Mitch Murder; Dance With the Dead; Power Glove
+Britpop | Oasis; Blur; Pulp; Suede; The Verve; Supergrass; Elastica; Ash; Ocean Colour Scene; Cast; James; The Bluetones
+Indie rock | Arctic Monkeys; The Strokes; Arcade Fire; The Killers; Modest Mouse; Vampire Weekend; Yeah Yeah Yeahs; Franz Ferdinand; Bloc Party; The National; Car Seat Headrest; Wet Leg
+Shoegaze | My Bloody Valentine; Slowdive; Ride; Lush; DIIV; Nothing; Whirr; Catherine Wheel; The Jesus and Mary Chain; Swervedriver; Wisp; Chapterhouse
+Dream pop | Beach House; Cocteau Twins; Mazzy Star; Cigarettes After Sex; Alvvays; The Marías; Wild Nothing; Galaxie 500; Hatchie; Still Corners; Men I Trust; The Sundays
+Bedroom pop | Clairo; beabadoobee; Gus Dapperton; Mac DeMarco; Rex Orange County; girl in red; Cavetown; Cuco; boy pablo; Current Joys; mxmtoon; TV Girl
+Indie pop | Foster The People; MGMT; Two Door Cinema Club; Lana Del Rey; Phoenix; The 1975; Belle and Sebastian; HAIM; Grouplove; Passion Pit; Of Montreal; Peter Bjorn and John
+Synth-pop | Depeche Mode; New Order; Pet Shop Boys; CHVRCHES; Erasure; The Human League; La Roux; Future Islands; Empire Of The Sun; M83; Ultravox; Orchestral Manoeuvres In The Dark
+Hyperpop | Charli xcx; SOPHIE; 100 gecs; A. G. Cook; Dorian Electra; Slayyyter; glaive; ericdoa; underscores; Hannah Diamond; Arca; brakence

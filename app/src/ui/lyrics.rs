@@ -9,7 +9,7 @@ use super::shell::Shell;
 use super::zoom::{px, unpx};
 use super::room;
 use super::{Model, art, icon, label, motion, theme};
-use crate::lyrics::{Found, active, next_at};
+use engine::lyrics::{Found, active, next_at};
 
 const SIZES: [f32; 7] = [24., 28., 32., 36., 42., 48., 56.];
 const USUAL: usize = 3;
@@ -146,7 +146,7 @@ impl Shell {
             }))
             .child(smaller)
             .child(larger)
-            .when(!crate::mobile(), |d| d.child(
+            .when(!engine::mobile(), |d| d.child(
                 tool("read-full", icon(if full { "full-exit" } else { "full" }, 16., theme::text()))
                     .on_click(cx.listener(move |this, _, window, cx| this.read_full_screen(!full, window, cx))),
             ))
@@ -187,7 +187,7 @@ impl Shell {
         let cover = div()
             .rounded(px(36.))
             .shadow(vec![theme::glow(tint, 0.42, 80.), theme::drop_shadow(0.3, 30., 70.)])
-            .child(art(cover, px(size), px(36.)));
+            .child(art(cover, px(size), false));
         Some(
             div()
                 .debug_selector(|| "lyrics-song".into())

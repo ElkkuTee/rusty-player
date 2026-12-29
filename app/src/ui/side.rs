@@ -13,9 +13,10 @@ use super::leave::Leavings;
 use super::{Model, SideTab, art, icon, label, theme};
 use super::zoom::px;
 use super::touch::Hot as _;
-use crate::backend::Request;
-use crate::player::QueueEntry;
-use crate::queue::Held;
+use engine::backend::Request;
+use engine::player::QueueEntry;
+use engine::queue::Held;
+use engine::state::fmt_time;
 
 
 const QUEUED: &str = "Next in queue";
@@ -61,6 +62,8 @@ struct Row {
     title: String,
     artist: String,
     uri: String,
+    /// How long it is, or nothing where nobody knows.
+    time: String,
     tap: Tap,
 }
 
@@ -77,8 +80,20 @@ impl Render for DragGhost {
     }
 }
 
+/// Which part of the side a view shows. Layouts put them in different places.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Part {
+    /// The panel that slides open, with everything in it.
+    Panel,
+    /// Only the devices, in a card over the page.
+    Devices,
+    /// Only the next songs, in a panel or on a page of their own.
+    Next,
+}
+
 pub struct Side {
     pub(super) model: Entity<Model>,
+    part: Part,
     last_tab: SideTab,
     came_from: f32,
     shown: super::library::Linger,
@@ -98,11 +113,12 @@ fn side_w() -> f32 {
 }
 
 impl Side {
-    pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
+    pub fn new(model: Entity<Model>, part: Part, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
         let last_tab = model.read(cx).side_tab;
         Self {
             model,
+            part,
             last_tab,
             came_from: 0.,
             shown: Default::default(),
@@ -160,7 +176,7 @@ impl Side {
             .flex_none()
             .group("side-art")
             .when(phone, |d| d.children(self.glow(18., 14., cx)))
-            .child(art(cover, px(art_w()), px(22.)))
+            .child(art(cover, px(art_w()), false))
             .child(div().absolute().top(px(10.)).right(px(10.)).when(!phone, |d| d.opacity(0.).group_hover("side-art", |s| s.opacity(1.))).child(close));
         let picture = if phone { div().flex_1().flex().items_center().justify_center().child(picture) } else { picture };
         // The device list comes up over the words on a phone and would cut them in half.
@@ -253,7 +269,7 @@ impl Side {
                                 });
                             }))
                     })
-                    .child(art(r.image, px(40.), px(10.)))
+                    .child(art(r.image, px(40.), false))
                     .child(
                         div()
                             .flex()
@@ -261,16 +277,17 @@ impl Side {
                             .flex_1()
                             .gap(px(2.))
                             .min_w_0()
-                            .child(label(r.title, 14., FontWeight::SEMIBOLD, theme::text()))
-                            .child(label(r.artist, 12., FontWeight::NORMAL, theme::text_2())),
+                            .child(label(r.title, 14., FontWeight::SEMIBOLD, theme::text()).truncate())
+                            .child(label(r.artist, 12., FontWeight::NORMAL, theme::text_2()).truncate()),
                     )
+                    .child(label(r.time, 12., FontWeight::NORMAL, theme::text_2()).flex_none())
                     .when_some(if let Tap::Held(n) = tap { Some(n) } else { None }, |d, n| {
                         d.child(
                             div()
                                 .id(("held-remove", n))
                                 .flex_none()
-                                .p(px(if crate::mobile() { 12. } else { 6. }))
-                                .rounded(px(if crate::mobile() { 19. } else { 8. }))
+                                .p(px(if engine::mobile() { 12. } else { 6. }))
+                                .rounded(px(if engine::mobile() { 19. } else { 8. }))
                                 .hot(theme::panel())
                                 .child(icon("close", 14., theme::text_2()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -290,14 +307,14 @@ impl Side {
     fn queue_sections(&self, limit: Option<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let sections: Vec<(String, Vec<Row>)> = self.model.update(cx, |m, _| {
             let context = m.context_name();
-            let upcoming = m.playback.upcoming.clone();
+            let upcoming = m.next_up();
             let mut held: Vec<(Held, Tap)> = m.held.items().iter().cloned().enumerate().map(|(i, h)| (h, Tap::Held(i))).collect();
             for l in self.held_gone.iter() {
                 held.insert(l.at.min(held.len()), (l.item.clone(), Tap::Gone(l.at)));
             }
             let held: Vec<Row> = held
                 .into_iter()
-                .map(|(h, tap)| Row { image: m.cover(h.cover.as_deref()), title: h.name, artist: h.artists, uri: h.uri, tap })
+                .map(|(h, tap)| Row { image: m.cover(h.cover.as_deref()), title: h.name, artist: h.artists, uri: h.uri, time: String::new(), tap })
                 .collect();
             let mut held = Some(held);
             let mut flat: Vec<(String, Row)> = Vec::new();
@@ -315,7 +332,7 @@ impl Side {
                 for q in list {
                     let small = q.item.cover("small").map(str::to_owned);
                     let tap = Tap::Skip(upcoming.iter().position(|e| std::ptr::eq(e, q)).unwrap_or(0));
-                    flat.push((name.clone(), Row { image: m.cover(small.as_deref()), title: q.item.name().to_owned(), artist: q.item.artists(), uri: q.item.uri.clone(), tap }));
+                    flat.push((name.clone(), Row { image: m.cover(small.as_deref()), title: q.item.name().to_owned(), artist: q.item.artists(), uri: q.item.uri.clone(), time: Some(q.item.duration_ms()).filter(|ms| *ms > 0.).map(fmt_time).unwrap_or_default(), tap }));
                 }
                 if title == QUEUED
                     && let Some(rows) = held.take()
@@ -362,9 +379,9 @@ impl Side {
             .children(devices.into_iter().enumerate().map(|(i, d)| {
                 let target = d.id.clone();
                 let here = playback.is_this_device(&d.name);
-                let name = if here { if crate::mobile() { "This phone" } else { "This computer" }.to_owned() } else { d.name.clone() };
+                let name = if here { if engine::mobile() { "This phone" } else { "This computer" }.to_owned() } else { d.name.clone() };
                 // Spotify takes the player on a phone for a computer, because it is a web page.
-                let kind = if here && crate::mobile() { "Phone".to_owned() } else { d.kind.clone() };
+                let kind = if here && engine::mobile() { "Phone".to_owned() } else { d.kind.clone() };
                 div()
                     .id(("device", i))
                     .h(px(DEV_ROW))
@@ -394,7 +411,7 @@ impl Side {
                     }))
             }))
             .when(m.devices.is_empty(), |d| {
-                let text = m.devices_error.clone().unwrap_or_else(|| "No other devices found. Open Spotify on another device on your network.".to_owned());
+                let text = m.devices_error.clone().unwrap_or_else(|| "No other devices found".to_owned());
                 d.child(div().h(px(DEV_ROW)).flex().flex_col().justify_center().child(label(
                     text,
                     13.,
@@ -420,7 +437,7 @@ impl Side {
         let rows: Vec<Row> = self.model.update(cx, |m, _| {
             let list = m.home.as_ref().map(|h| h.recent.clone()).unwrap_or_default();
             list.into_iter()
-                .map(|r| Row { image: m.cover(r.track.cover.as_deref()), title: r.track.name.clone(), artist: r.track.artist_line(), uri: r.track.uri, tap: Tap::Play })
+                .map(|r| Row { image: m.cover(r.track.cover.as_deref()), title: r.track.name.clone(), artist: r.track.artist_line(), uri: r.track.uri, time: String::new(), tap: Tap::Play })
                 .collect()
         });
         if rows.is_empty() {
@@ -469,8 +486,42 @@ impl Side {
     }
 }
 
+impl Side {
+    /// The next songs, with the way they are mixed beside the header.
+    fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.held_gone.take_done();
+        if self.held_gone.len() > 0 {
+            window.request_animation_frame();
+        }
+        let (dj, drifts, mode, page) = {
+            let m = self.model.read(cx);
+            (m.plays_dj(), m.dial().is_some(), m.shuffle(), *m.history.current() == engine::nav::Route::NextUp)
+        };
+        // A page has its usual header. Beside a page the panel must not look like a second one.
+        let size = if page { theme::skin().title } else { 18. };
+        let how = if drifts { "Drift" } else if dj { "DJ X" } else if mode.mixes() { mode.name() } else { "" };
+        let head = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(label("Next up", size, FontWeight::BOLD, theme::text()))
+            .child(label(how, 13., FontWeight::NORMAL, theme::text_2()));
+        let rows = if dj { Vec::new() } else { self.queue_sections(None, cx) };
+        let words = if dj { "The DJ picks the next song" } else { "Songs you play show up here" };
+        let empty = rows.is_empty().then(|| label(words, 14., FontWeight::NORMAL, theme::text_2()).pt(px(8.)));
+        let list = div().id("next-body").flex_1().min_h_0().overflow_y_scroll().children(super::touch::rides("next-body")).flex().flex_col().mx(px(-6.)).children(rows).children(empty.map(|e| div().px(px(6.)).child(e)));
+        div().size_full().px(px(if page { super::room::page_x() } else { 20. })).pt(px(16.)).pb(px(8.)).flex().flex_col().gap(px(10.)).child(head).child(list).into_any_element()
+    }
+}
+
 impl Render for Side {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.part {
+            Part::Devices => return div().w_full().flex().flex_col().child(self.devices(cx)).into_any_element(),
+            Part::Next => return self.next(window, cx),
+            Part::Panel => {}
+        }
         let (open, tab) = {
             let m = self.model.read(cx);
             (m.side_open, m.side_tab)
@@ -493,7 +544,7 @@ impl Render for Side {
             .flex()
             .flex_col()
             .child(div().flex_1().min_h_0().child(super::library::drawer("side-w", open, SIDE_W, card)))
-            .child(div().w_0().min_w_full().flex_none().when(open, |d| d.pr(px(EDGE))).flex().flex_col().child(self.devices(cx)))
+            .when(!super::layouts::floats(), |d| d.child(div().w_0().min_w_full().flex_none().when(open, |d| d.pr(px(EDGE))).flex().flex_col().child(self.devices(cx))))
             .into_any_element()
     }
 }
@@ -501,7 +552,7 @@ impl Render for Side {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::player::Entity as Item;
+    use engine::player::Entity as Item;
 
     fn q(source: &str, uri: &str) -> QueueEntry {
         QueueEntry { uid: String::new(), source: source.into(), item: Item { uri: uri.into(), ..Default::default() } }

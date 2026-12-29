@@ -5,8 +5,8 @@ use gpui::{App, Bounds, Context, DisplayId, Entity, IntoElement, ParentElement, 
 use super::shell::Shell;
 use super::sky::Sky;
 use super::theme;
-use crate::backend::Backend;
-use crate::store::{Placed, Prefs};
+use engine::backend::Backend;
+use engine::store::{Placed, Prefs};
 
 const USUAL: (f32, f32) = (1280., 800.);
 pub const LEAST: (f32, f32) = (1100., 640.);
@@ -20,7 +20,7 @@ fn fits(at: &Placed, screens: &[Bounds<Pixels>]) -> Option<(usize, Bounds<Pixels
 }
 
 pub fn last_place(cx: &App) -> (WindowBounds, Option<DisplayId>) {
-    if let Some((wide, tall)) = crate::pretend().filter(|_| crate::mobile()) {
+    if let Some((wide, tall)) = engine::pretend().filter(|_| engine::mobile()) {
         return (WindowBounds::Windowed(Bounds::centered(None, size(px(wide), px(tall)), cx)), None);
     }
     let displays = cx.displays();
@@ -56,7 +56,7 @@ impl Stage {
     }
 
     fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::mobile() {
+        if engine::mobile() {
             return;
         }
         let (bounds, full) = match window.window_bounds() {

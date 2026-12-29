@@ -1,5 +1,3 @@
-use vergen as _;
-
 fn main() {
     #[cfg(windows)]
     windows_resources();

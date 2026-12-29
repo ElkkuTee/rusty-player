@@ -291,12 +291,12 @@ pub(super) fn seen(list: &'static str, at: Point<Pixels>) {
 
 /// Belongs in everything that scrolls, to tell a list that moves from one that stands at its end.
 pub(super) fn rides(list: &'static str) -> Option<impl IntoElement> {
-    crate::mobile().then(|| canvas(|_, _, _| (), move |b, _, _, _| seen(list, b.origin)).absolute().top_0().left_0().size_0())
+    engine::mobile().then(|| canvas(|_, _, _| (), move |b, _, _, _| seen(list, b.origin)).absolute().top_0().left_0().size_0())
 }
 
 /// Belongs in what floats over a list: a tap there always counts, also while the list is moving.
 pub(super) fn steady() -> Option<impl IntoElement> {
-    crate::mobile().then(|| {
+    engine::mobile().then(|| {
         sensor(|_, _, phase, _, _| {
             if phase == DispatchPhase::Capture {
                 HAND.with_borrow_mut(|h| h.aim = Aim::Press);
@@ -320,7 +320,7 @@ impl Hot for Stateful<gpui::Div> {
 
     fn touched(mut self, colour: Rgba) -> Self {
         let corners = self.style().corner_radii.clone();
-        self.children(crate::mobile().then(|| {
+        self.children(engine::mobile().then(|| {
             super::motion::over("press", gpui::div().absolute().inset_0(), move |t| {
                 let mut shade = gpui::div().size_full().bg(colour.opacity(t));
                 shade.style().corner_radii = corners;

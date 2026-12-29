@@ -1,8 +1,6 @@
 use std::io::Cursor;
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use gpui::{Image, Rgba};
 use image::codecs::{gif::GifDecoder, webp::WebPDecoder};
 use image::imageops::{self, FilterType};
 use image::{AnimationDecoder, DynamicImage, ImageFormat, ImageReader, RgbaImage};
@@ -11,42 +9,24 @@ const MOST_BYTES: usize = 64 * 1024 * 1024;
 const MOST_FRAMES: usize = 600;
 const LEAST_DELAY: f32 = 0.02;
 const USUAL_DELAY: f32 = 0.1;
-const COVER_SIDE: u32 = 96;
-const COVER_BLUR: f32 = 7.;
-const COVER_DIM: f32 = 0.58;
-const COVER_DIM_LIGHT: f32 = 0.74;
 pub(super) const MOST_FILE: u64 = 60 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
-enum From {
-    Cover(Arc<Image>, Rgba),
-    File(PathBuf),
-}
-
-#[derive(Clone, Debug)]
 pub(super) struct Source {
-    key: String,
-    from: From,
+    path: PathBuf,
+    stamp: u64,
     blur: f32,
 }
 
 impl PartialEq for Source {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key && self.blur == other.blur
+        self.stamp == other.stamp && self.blur == other.blur
     }
 }
 
 impl Source {
-    pub(super) fn cover(url: &str, image: Arc<Image>, dimmed: Rgba) -> Self {
-        Self { key: url.to_owned(), from: From::Cover(image, dimmed), blur: 0. }
-    }
-
     pub(super) fn file(path: PathBuf, stamp: u64, blur: f32) -> Self {
-        Self { key: format!("file {stamp}"), from: From::File(path), blur }
-    }
-
-    pub(super) fn sways(&self) -> bool {
-        matches!(self.from, From::Cover(..))
+        Self { path, stamp, blur }
     }
 }
 
@@ -74,20 +54,6 @@ fn finish(mut sheet: RgbaImage) -> RgbaImage {
 
 fn blurred(sheet: RgbaImage, blur: f32) -> RgbaImage {
     if blur < 0.5 { sheet } else { imageops::fast_blur(&sheet, blur) }
-}
-
-fn cover_wash(bytes: &[u8], width: u32, height: u32, low: Rgba) -> Option<RgbaImage> {
-    let picture = image::load_from_memory(bytes).ok()?.to_rgba8();
-    let tall = (COVER_SIDE * height / width.max(1)).max(8);
-    let small = blurred(fit(&picture, COVER_SIDE, tall, FilterType::Triangle), COVER_BLUR);
-    let dim = if low.r + low.g + low.b > 1.5 { COVER_DIM_LIGHT } else { COVER_DIM };
-    let mut large = imageops::resize(&small, (width / 3).max(8), (height / 3).max(8), FilterType::CatmullRom);
-    for p in large.pixels_mut() {
-        for (channel, over) in p.0.iter_mut().zip([low.r, low.g, low.b]) {
-            *channel = (f32::from(*channel) * (1. - dim) + over * 255. * dim).round() as u8;
-        }
-    }
-    Some(finish(large))
 }
 
 fn animation(bytes: &[u8]) -> Option<image::Frames<'_>> {
@@ -146,14 +112,9 @@ fn upright(bytes: &[u8]) -> Option<DynamicImage> {
 }
 
 pub(super) fn load(source: &Source, width: u32, height: u32) -> Loaded {
-    match &source.from {
-        From::Cover(image, low) => cover_wash(&image.bytes, width, height, *low).map_or(Loaded::Nothing, Loaded::Still),
-        From::File(path) => {
-            let Ok(bytes) = std::fs::read(path) else { return Loaded::Nothing };
-            let still = || upright(&bytes).map(|p| Loaded::Still(finish(blurred(fit(&p.to_rgba8(), width, height, FilterType::Triangle), source.blur))));
-            film(&bytes, width, height, source.blur, MOST_BYTES).or_else(still).unwrap_or(Loaded::Nothing)
-        }
-    }
+    let Ok(bytes) = std::fs::read(&source.path) else { return Loaded::Nothing };
+    let still = || upright(&bytes).map(|p| Loaded::Still(finish(blurred(fit(&p.to_rgba8(), width, height, FilterType::Triangle), source.blur))));
+    film(&bytes, width, height, source.blur, MOST_BYTES).or_else(still).unwrap_or(Loaded::Nothing)
 }
 
 #[cfg(test)]
@@ -214,14 +175,5 @@ mod tests {
     fn a_missing_or_broken_picture_is_nothing() {
         assert!(matches!(load(&Source::file("nowhere".into(), 1, 0.), 50, 50), Loaded::Nothing));
         assert!(matches!(load(&saved("broken", b"GIF89a but no"), 50, 50), Loaded::Nothing));
-    }
-
-    #[test]
-    fn a_cover_becomes_a_dim_wash() {
-        let image = Arc::new(Image::from_bytes(gpui::ImageFormat::Png, png(64, 64)));
-        let source = Source::cover("u", image, gpui::rgb(0x070b16));
-        let Loaded::Still(sheet) = load(&source, 300, 180) else { panic!("no wash") };
-        assert!(sheet.pixels().all(|p| p.0[..3].iter().all(|&c| c < 130)), "words stay readable on it");
-        assert!(sheet.get_pixel(4, 30).0[2] > sheet.get_pixel(4, 30).0[0], "it keeps the cover's colours");
     }
 }

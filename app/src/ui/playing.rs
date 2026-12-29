@@ -1,11 +1,11 @@
 use super::{Model, now_ms};
-use crate::backend::Request;
-use crate::player::{Command, Entity};
+use engine::backend::Request;
+use engine::player::{Command, Entity};
 
 impl Model {
     /// On Android there is no Soloist. The web player there does what it can itself, and the rest goes through Spotify.
     pub(super) fn plays_elsewhere(&self) -> bool {
-        crate::MOBILE || self.remote.is_some()
+        engine::MOBILE || self.remote.is_some()
     }
 
     pub fn send(&self, cmds: impl IntoIterator<Item = Command>) {

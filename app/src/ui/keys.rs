@@ -3,7 +3,7 @@ use gpui::{Context, FontWeight, KeyDownEvent, ParentElement, Styled, Window, div
 use super::shell::Shell;
 use super::zoom::px;
 use super::{label, theme};
-use crate::keybinds::Act;
+use engine::keybinds::Act;
 
 
 const LEFT: [(&str, &str); 14] = [
@@ -23,17 +23,18 @@ const LEFT: [(&str, &str); 14] = [
     ("Select the whole list", concat!(command!(), " + A")),
 ];
 
-const RIGHT: [(&str, &str); 14] = [
-    ("Search", concat!(command!(), " + K")),
+const RIGHT: [(&str, &str); 15] = [
+    ("Quick search", concat!(command!(), " + K")),
+    ("Search page", concat!(command!(), " + L")),
     ("Find in this list", concat!(command!(), " + F")),
     ("Back", concat!(option!(), " + Left")),
     ("Forward", concat!(option!(), " + Right")),
     ("Home", concat!(option!(), " + Shift + H")),
     ("Liked Songs", concat!(option!(), " + Shift + S")),
-    ("Queue", concat!(option!(), " + Shift + Q")),
+    ("Next up", concat!(option!(), " + Shift + Q")),
     ("Right panel", concat!(option!(), " + Shift + R")),
-    ("Overlay", concat!(option!(), " + Shift + O")),
-    ("Your Library", concat!(option!(), " + Shift + L")),
+    ("Mini player", concat!(option!(), " + Shift + O")),
+    ("Library", concat!(option!(), " + Shift + L")),
     ("New playlist", concat!(command!(), " + N")),
     ("Settings", concat!(command!(), " + ,")),
     ("Equalizer", concat!(option!(), " + Shift + T")),
@@ -126,13 +127,19 @@ impl Shell {
 
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog.take().is_some() || self.menu.take().is_some() || self.confirm_row.take().is_some() {
-        } else if self.bar.read(cx).sleep_open {
+        } else if self.bar.read(cx).open.is_some() {
             self.bar.update(cx, |bar, cx| {
-                bar.sleep_open = false;
+                bar.open = None;
                 cx.notify();
             });
+        } else if self.quick.open {
+            self.close_quick(window, cx);
         } else if self.lyrics.full {
             self.read_full_screen(false, window, cx);
+        } else if self.model.read(cx).song_only {
+            self.show_alone(false, false, window, cx);
+        } else if self.moving_blocks {
+            self.move_blocks(cx);
         } else if self.profile.open {
             self.profile.open = false;
         } else if self.drop_picks(cx) {
@@ -142,7 +149,7 @@ impl Shell {
                 m.close_devices();
                 cx.notify();
             });
-        } else if crate::mobile() && !self.go_back(cx) {
+        } else if engine::mobile() && !self.go_back(cx) {
             #[cfg(target_os = "android")]
             crate::android::leave();
         }
