@@ -99,7 +99,10 @@ struct Grid {
 
 impl Grid {
     fn new(room: f32, least: f32) -> Self {
-        let across = (((room + TILE_GAP) / (least + TILE_GAP)).floor() as usize).max(2);
+        Self::of(room, (((room + TILE_GAP) / (least + TILE_GAP)).floor() as usize).max(2))
+    }
+
+    fn of(room: f32, across: usize) -> Self {
         Self { across, wide: ((room - TILE_GAP * (across - 1) as f32) / across as f32).floor() }
     }
 
@@ -171,7 +174,63 @@ fn sketch(kind: LayoutKind) -> &'static [(f32, f32, f32, f32, Ink, f32)] {
     }
 }
 
+/// The same for a phone.
+fn phone_sketch(kind: LayoutKind) -> &'static [(f32, f32, f32, f32, Ink, f32)] {
+    use Ink::*;
+    match kind {
+        LayoutKind::Calm => &[
+            (0., 0., 58., 6., Panel, 2.),
+            (0., 11., 100., 17., Panel, 3.),
+            (0., 32., 48., 8., Page, 2.),
+            (52., 32., 48., 8., Page, 2.),
+            (0., 45., 31., 20., Page, 3.),
+            (34.5, 45., 31., 20., Page, 3.),
+            (69., 45., 31., 20., Page, 3.),
+            (0., 80., 100., 20., Player, 5.),
+        ],
+        LayoutKind::Library => &[
+            (0., 0., 18., 78., Panel, 3.),
+            (26., 0., 48., 6., Panel, 2.),
+            (26., 11., 74., 17., Panel, 3.),
+            (26., 34., 74., 9., Page, 2.),
+            (26., 47., 74., 9., Page, 2.),
+            (26., 60., 74., 9., Page, 2.),
+            (0., 81., 100., 19., Player, 1.),
+        ],
+        LayoutKind::Stage => &[
+            (4., 2., 42., 24., Player, 3.),
+            (54., 6., 40., 5., Panel, 2.),
+            (54., 15., 26., 4., Page, 2.),
+            (0., 34., 100., 66., Page, 6.),
+            (8., 42., 44., 6., Panel, 2.),
+            (8., 54., 84., 9., Panel, 2.),
+            (8., 67., 84., 9., Panel, 2.),
+        ],
+        LayoutKind::Glass => &[
+            (0., 0., 58., 6., Panel, 2.),
+            (0., 11., 100., 12., Panel, 7.),
+            (0., 27., 100., 12., Panel, 7.),
+            (0., 44., 48., 26., Page, 5.),
+            (52., 44., 48., 26., Page, 5.),
+            (0., 75., 100., 11., Player, 7.),
+            (0., 89., 100., 11., Panel, 7.),
+        ],
+        LayoutKind::Tiles => &[
+            (0., 0., 100., 34., Player, 4.),
+            (0., 38., 48., 19., Panel, 4.),
+            (52., 38., 48., 19., Page, 4.),
+            (0., 61., 48., 19., Page, 4.),
+            (52., 61., 48., 19., Panel, 4.),
+            (0., 87., 22., 13., Page, 3.),
+            (26., 87., 22., 13., Page, 3.),
+            (52., 87., 22., 13., Page, 3.),
+            (78., 87., 22., 13., Page, 3.),
+        ],
+    }
+}
+
 fn layout_face(kind: LayoutKind) -> AnyElement {
+    let sketch = if super::room::phone() { phone_sketch } else { sketch };
     let parts = sketch(kind).iter().map(|&(x, y, w, h, ink, round)| {
         let colour = match ink {
             Ink::Panel => theme::track(),
@@ -422,9 +481,11 @@ impl Shell {
     pub(super) fn look_parts(&mut self, p: &Prefs, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let look = &p.look;
         let room = self.settings_w();
-        let grid = Grid::new(room, if super::room::phone() { 140. } else { 170. });
+        // Never four, which would leave the fifth alone in its row.
+        let grid = Grid::of(room, if super::room::phone() || room >= 460. { 3 } else { 2 });
+        let tall = if super::room::phone() { (grid.wide * 1.35).min(190.) } else { 116. };
         let shapes = LayoutKind::ALL.iter().enumerate().map(|(i, &k)| {
-            tile(("layout", i), k.name(), look.layout == k, grid.wide, 116., layout_face(k)).on_click(cx.listener(move |this, _, _, cx| this.pick_layout(k, cx))).into_any_element()
+            tile(("layout", i), k.name(), look.layout == k, grid.wide, tall, layout_face(k)).on_click(cx.listener(move |this, _, _, cx| this.pick_layout(k, cx))).into_any_element()
         });
         let shapes = part("Layout", grid.show(shapes));
         let grid = Grid::new(room, if super::room::phone() { 140. } else { 130. });

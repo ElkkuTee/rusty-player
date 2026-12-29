@@ -89,6 +89,12 @@ pub(super) fn liked_tile(size: f32) -> AnyElement {
 }
 
 impl Shell {
+    /// Tiles on a phone begins as a grid, the other layouts as a list. The button changes both.
+    pub(super) fn lists_in_grid(&self, cx: &gpui::App) -> bool {
+        let tiles = super::room::phone() && super::layouts::kind() == super::layouts::Kind::Tiles;
+        self.model.read(cx).prefs.lib_grid != tiles
+    }
+
     pub(super) fn library_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let current = self.model.read(cx).history.current().clone();
         let filter = self.lib_filter;
@@ -113,9 +119,12 @@ impl Shell {
                 .collect()
         });
         let signed_in = self.model.read(cx).signed_in();
-        let grid = self.model.read(cx).prefs.lib_grid;
-        // On a phone, and in most layouts, this is a page of its own.
-        let page = super::room::phone() || current == Route::Library;
+        let tiles = super::room::phone() && super::layouts::kind() == super::layouts::Kind::Tiles;
+        let grid = self.lists_in_grid(cx);
+        let across = if tiles { 2. } else { 3. };
+        let cell = if super::room::phone() { ((self.main_w - 2. * super::room::page_x() - 4. * (across - 1.)) / across).floor() } else { 90. };
+        // In most layouts this is a page of its own.
+        let page = current == Route::Library;
         let title = if page { self.hello("Library") } else { label("Library", 20., FontWeight::BOLD, theme::text()) };
 
         let header = div()
@@ -200,7 +209,7 @@ impl Shell {
                 let el = if grid {
                     div()
                         .id(("lib", i))
-                        .w(px(90.))
+                        .w(px(cell))
                         .p(px(4.))
                         .flex()
                         .flex_col()
@@ -209,7 +218,7 @@ impl Shell {
                         .cursor_pointer()
                         .when(selected, |d| d.bg(theme::selected()))
                         .when(!selected, |d| d.hot(theme::raised()))
-                        .child(self.hero(c.uri.clone(), super::hero::Rank::Row, cover, 82., c.round))
+                        .child(self.hero(c.uri.clone(), super::hero::Rank::Row, cover, cell - 8., c.round))
                         .child(label(c.name, 12., FontWeight::SEMIBOLD, theme::text()))
                 } else {
                     row(("lib", i), false, self.hero(c.uri.clone(), super::hero::Rank::Row, cover, 48., c.round), c.name, c.subtitle)
@@ -236,6 +245,27 @@ impl Shell {
             }
             window.request_animation_frame();
         }
+        // The places that are always there come first in the grid too.
+        let own = |id: &'static str, face: AnyElement, name: &'static str| {
+            div().id(id).w(px(cell)).p(px(4.)).flex().flex_col().gap(px(6.)).rounded(px(10.)).cursor_pointer().hot(theme::raised()).child(face).child(label(name, 12., FontWeight::SEMIBOLD, theme::text()))
+        };
+        let fixed: Vec<AnyElement> = if grid {
+            let size = cell - 8.;
+            let liked = signed_in.then(|| own("grid-liked", liked_tile(size), "Liked Songs").on_click(cx.listener(|this, _, _, cx| this.go(Route::Liked, cx))));
+            let dj = (signed_in && self.model.read(cx).prefs.dj_x).then(|| {
+                own("grid-dj", super::dj::tile(size), "DJ X").on_click(cx.listener(|this, _, _, cx| {
+                    this.model.update(cx, |m, cx| {
+                        m.play_dj();
+                        m.tell_if_waiting(cx);
+                        cx.notify();
+                    })
+                }))
+            });
+            let files = own("grid-files", super::files::tile(size), "Your files").on_click(cx.listener(|this, _, _, cx| this.open_files(cx)));
+            [liked, dj, Some(files)].into_iter().flatten().map(IntoElement::into_any_element).collect()
+        } else {
+            Vec::new()
+        };
         let list = div()
             .when(!grid, |d| {
                 d.on_children_prepainted(move |children, window, _| {
@@ -258,6 +288,7 @@ impl Shell {
             .when(grid, |d| d.flex_wrap().gap(px(4.)).content_start())
             .when(!grid, |d| d.flex_col().gap(px(2.)))
             .when(!grid, |d| d.children(liked).children(dj).child(files))
+            .children(fixed)
             .children(items);
 
         let search_focus = self.lib_search.read(cx).focus_handle(cx);
@@ -388,6 +419,7 @@ impl Shell {
         let rows: Vec<_> = rows.collect();
         let whole = div()
             .id("lib-all")
+            .debug_selector(|| "lib-all".into())
             .flex_none()
             .mt(px(10.))
             .h(px(36.))
@@ -404,6 +436,7 @@ impl Shell {
             .on_click(cx.listener(|this, _, _, cx| this.go(Route::Library, cx)));
         let list = div().id("lib-side").flex_1().min_h_0().overflow_y_scroll().children(super::touch::rides("lib-side")).flex().flex_col().children(liked).children(dj).child(files).children(rows);
         use super::layouts::parts::Spot;
+        let signing = self.signing_in(cx);
         div()
             .size_full()
             .pl(px(12.))
@@ -414,9 +447,9 @@ impl Shell {
             .gap(px(2.))
             .occlude()
             .child(self.wide_button(Spot::Home, cx))
-            .child(self.wide_button(Spot::Drift, cx))
-            .when(signed_in, |d| d.child(whole))
-            .child(list)
+            .when(self.leads_to(Spot::Drift, cx), |d| d.child(self.wide_button(Spot::Drift, cx)))
+            .when(signed_in && !signing, |d| d.child(whole))
+            .child(if signing { div().flex_1().into_any_element() } else { list.into_any_element() })
             .child(self.wide_button(Spot::Settings, cx))
             .into_any_element()
     }
@@ -519,6 +552,7 @@ impl Shell {
         let place = |id: &'static str, name: &'static str, tip: &'static str, on: bool| {
             div()
                 .id(id)
+                .debug_selector(move || id.into())
                 .relative()
                 .size(px(48.))
                 .flex_none()
@@ -532,6 +566,7 @@ impl Shell {
                 .when(!on, |d| d.child(super::motion::halo(id, theme::haze(), 24.)))
                 .child(icon(name, 22., if on { theme::on_accent() } else { theme::soft() }))
         };
+        let signing = self.signing_in(cx);
         let line = || div().w(px(28.)).h(px(1.)).my(px(6.)).flex_none().bg(theme::track());
         let home = place("rail-home", "home", "Home", current == Route::Home).on_click(cx.listener(|this, _, _, cx| this.go(Route::Home, cx)));
         let drift = place("rail-drift", "drift", "Drift", current == Route::Drift).on_click(cx.listener(|this, _, _, cx| this.go(Route::Drift, cx)));
@@ -585,9 +620,9 @@ impl Shell {
             .gap(px(4.))
             .child(div().flex_none().pb(px(8.)).child(icon("moon", 26., theme::accent())))
             .child(home)
-            .child(search)
-            .when(signed_in, |d| d.child(drift).child(library).child(line()).child(covers))
-            .when(!signed_in, |d| d.child(div().flex_1()))
+            .when(!signing, |d| d.child(search))
+            .when(signed_in && !signing, |d| d.child(drift).child(library).child(line()).child(covers))
+            .when(!signed_in || signing, |d| d.child(div().flex_1()))
             .child(settings)
             .children(profile)
     }

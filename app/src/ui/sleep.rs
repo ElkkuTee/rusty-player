@@ -14,6 +14,11 @@ const QUIET: Duration = Duration::from_millis(1500);
 const SONG_OVER_MS: f64 = 700.;
 const NEAR_END_MS: f64 = 3000.;
 const ROW_H: f32 = 38.;
+
+fn row_h() -> f32 {
+    if super::room::phone() { 52. } else { ROW_H }
+}
+
 const OWN_LEAST: u16 = 5;
 const OWN_MOST: u16 = 12 * 60;
 const OWN_FIRST: u16 = 120;
@@ -187,14 +192,15 @@ impl PlayerBar {
     fn sleep_row(&self, id: usize, name: String, cx: &mut Context<Self>, act: impl Fn(&mut Model, &mut Context<Model>) + 'static) -> AnyElement {
         div()
             .id(("sleep-row", id))
-            .h(px(ROW_H))
+            .h(px(row_h()))
+            .flex_none()
             .px(px(12.))
             .flex()
             .items_center()
             .rounded(px(10.))
             .cursor_pointer()
             .hot(theme::key())
-            .child(label(name, 14., FontWeight::MEDIUM, theme::text()))
+            .child(label(name, if super::room::phone() { 15. } else { 14. }, FontWeight::MEDIUM, theme::text()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open = None;
                 this.model.update(cx, |m, cx| {
@@ -213,7 +219,7 @@ impl PlayerBar {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
-                .size(px(30.))
+                .size(px(if super::room::phone() { 44. } else { 30. }))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -237,13 +243,23 @@ impl PlayerBar {
         div().flex().items_center().gap(px(4.)).pr(px(6.)).child(div().debug_selector(|| "sleep-own".into()).flex_1().min_w_0().child(start)).child(less).child(more).into_any_element()
     }
 
+    pub(super) fn sleep_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows: Vec<AnyElement> = MINUTES.iter().enumerate().map(|(i, &m)| self.sleep_row(i, format!("{m} minutes"), cx, move |model, cx| model.sleep_in(Duration::from_secs(m * 60), cx))).collect();
+        rows.push(self.own_time_row(cx));
+        rows.push(self.sleep_row(10, "End of this song".into(), cx, |m, cx| m.sleep_after_song(cx)));
+        if self.model.read(cx).sleep.is_some() {
+            rows.push(self.sleep_row(11, "Turn off".into(), cx, |m, _| m.stay_awake()));
+        }
+        rows
+    }
+
     pub(super) fn sleep_button(&mut self, roomy: bool, cx: &mut Context<Self>) -> gpui::Div {
         let left = self.model.read(cx).sleep_left(cx.background_executor().now());
         let on = left.is_some();
-        let (phone, open) = (super::room::phone(), self.open == Some(Open::Sleep));
-        let ink = if on || open { theme::accent() } else if phone { theme::soft() } else { theme::text_2() };
+        let open = self.open == Some(Open::Sleep);
+        let ink = if on || open { theme::accent() } else { theme::text_2() };
         let tip = left.as_ref().map_or("Sleep timer".to_owned(), |l| if l == "This song" { "Stops after this song".to_owned() } else { format!("Stops in {l}") });
-        let wide = if phone { 48. } else { 32. };
+        let wide = 32.;
         let button = div()
             .id("sleep")
             .debug_selector(|| "sleep".into())
@@ -258,17 +274,12 @@ impl PlayerBar {
             .cursor_pointer()
             .when(on && roomy, |d| d.px(px(10.)))
             .hot(theme::haze())
-            .child(icon("moon", if phone { 20. } else { 18. }, ink))
+            .child(icon("moon", 18., ink))
             .children(left.filter(|_| roomy).map(|l| label(l, 12., FontWeight::SEMIBOLD, theme::accent()).flex_none()))
             .when(!open, |d| d.tooltip(super::tip(tip)))
             .on_click(cx.listener(|this, e, _, cx| this.toggle_open(Open::Sleep, e, cx)));
         let card = open.then(|| {
-            let mut rows: Vec<AnyElement> = MINUTES.iter().enumerate().map(|(i, &m)| self.sleep_row(i, format!("{m} minutes"), cx, move |model, cx| model.sleep_in(Duration::from_secs(m * 60), cx))).collect();
-            rows.push(self.own_time_row(cx));
-            rows.push(self.sleep_row(10, "End of this song".into(), cx, |m, cx| m.sleep_after_song(cx)));
-            if on {
-                rows.push(self.sleep_row(11, "Turn off".into(), cx, |m, _| m.stay_awake()));
-            }
+            let rows = self.sleep_rows(cx);
             let card = theme::floating(div(), 20.)
                 .debug_selector(|| "sleep-card".into())
                 .occlude()
@@ -279,7 +290,7 @@ impl PlayerBar {
                 .child(label("Stop the music after", 13., FontWeight::BOLD, theme::text_2()).px(px(12.)).pt(px(6.)).pb(px(6.)))
                 .children(rows)
                 .on_mouse_down_out(cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| this.close_open(e.position, cx)));
-            deferred(div().absolute().bottom(px(if phone { 58. } else { 52. })).right(px(if phone { 0. } else { -70. })).child(super::menu::reveal(card, "sleep-in", 8.))).with_priority(1)
+            deferred(div().absolute().bottom(px(52.)).right(px(-70.)).child(super::menu::reveal(card, "sleep-in", 8.))).with_priority(1)
         });
         div().relative().flex_none().child(button).children(card)
     }

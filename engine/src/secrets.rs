@@ -31,12 +31,8 @@ fn entry_in(service: &str, name: &str) -> Option<Entry> {
     Entry::new(service, name).ok()
 }
 
-fn is_test() -> bool {
-    cfg!(any(test, feature = "testing")) || crate::system::test_root().is_some()
-}
-
 fn entry(name: &str) -> Option<Entry> {
-    entry_in(if is_test() { TEST_SERVICE } else { SERVICE }, name)
+    entry_in(if crate::system::own_logins() { TEST_SERVICE } else { SERVICE }, name)
 }
 
 fn move_login(from: &str, to: &str, name: &str) {
@@ -49,7 +45,7 @@ fn move_login(from: &str, to: &str, name: &str) {
 
 /// Versions up to 1.2.0 saved logins under the old name.
 pub fn adopt_old_logins() {
-    if is_test() {
+    if crate::system::own_logins() {
         return;
     }
     for name in [crate::web_api::auth::REFRESH_SECRET, crate::jam::auth::KEY] {

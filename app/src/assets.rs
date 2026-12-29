@@ -10,6 +10,7 @@ macro_rules! assets {
 
 assets!(
     "icons/home.svg" => "icons/home.svg",
+    "icons/artist.svg" => "icons/artist.svg",
     "icons/music.svg" => "icons/music.svg",
     "icons/folder.svg" => "icons/folder.svg",
     "icons/search.svg" => "icons/search.svg",
@@ -72,7 +73,8 @@ assets!(
     "icons/like.svg" => "spotify/like-icon-like.svg",
     "icons/liked.svg" => "spotify/like-icon-liked.svg",
     "brand/logo.png" => "logo.png",
-    "brand/full-logo.svg" => "spotify/Full_Logo_Green_RGB.svg",
+    "brand/spotify.svg" => "spotify/Primary_Logo_Green_RGB.svg",
+    "brand/spotify-name.svg" => "spotify/Full_Logo_Green_RGB.svg",
     "setup/dashboard-create.png" => "setup/dashboard-create.png",
     "setup/create-form.png" => "setup/create-form.png",
     "setup/client-id.png" => "setup/client-id.png",

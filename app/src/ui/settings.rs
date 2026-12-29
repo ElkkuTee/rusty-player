@@ -71,12 +71,30 @@ impl Tab {
             Tab::Account => "Account",
         }
     }
+
+    /// What a phone says below the name.
+    fn about(self) -> &'static str {
+        match self {
+            Tab::Look => "Layout, theme",
+            Tab::Playing => "DJ X, what comes next",
+            Tab::Sound => "Equalizer",
+            Tab::Mini => "Place and shape",
+            Tab::Popups => "Place and time",
+            Tab::Keys => "Keys for everything",
+            Tab::Computer => "Power, screen, updates",
+            Tab::Account => "Spotify, invite a friend",
+        }
+    }
 }
 
 pub(super) struct SettingsPage {
     pub find: Entity<TextInput>,
     /// The rare settings of the open group are in sight.
     pub more: bool,
+    /// On a phone one group is open. If not, the page shows all of them.
+    pub inside: bool,
+    /// On a phone the search waits behind its button.
+    pub looks: bool,
     /// The setting that someone looked for.
     lit: Option<&'static str>,
 }
@@ -91,7 +109,7 @@ impl SettingsPage {
             }
         })
         .detach();
-        Self { find, more: false, lit: None }
+        Self { find, more: false, inside: false, looks: false, lit: None }
     }
 }
 
@@ -158,6 +176,7 @@ impl Shell {
                 m.prefs.save();
                 m.handle(Msg::Notice(STARTUP_FAILED.into()), cx);
             }
+            engine::files::player::fade(m.prefs.fade_seconds);
             if m.prefs.auto_update && !before.auto_update {
                 m.get_update(false);
             }
@@ -174,13 +193,22 @@ impl Shell {
         self.stop_recording(cx);
         self.main_scroll.set_offset(Default::default());
         self.close_look_page(cx);
-        (self.settings.more, self.settings.lit) = (false, None);
+        (self.settings.more, self.settings.inside, self.settings.lit) = (false, true, None);
         self.settings.find.update(cx, |f, cx| f.set_text("", cx));
         self.model.update(cx, |m, cx| {
             m.settings_tab = tab;
             m.space = Default::default();
             cx.notify();
         });
+    }
+
+    /// The page from its beginning, which on a phone shows all the groups.
+    pub(super) fn visit_settings(&mut self, cx: &mut Context<Self>) {
+        let tab = self.model.read(cx).settings_tab;
+        self.open_settings(tab, cx);
+        (self.settings.inside, self.settings.looks) = (false, false);
+        self.go(engine::nav::Route::Settings, cx);
+        cx.notify();
     }
 
     /// Opens the page with this setting on it, and points at it.
@@ -298,7 +326,8 @@ impl Shell {
                 }))
                 .into_any_element()
         } else {
-            label(if m.signed_in() { "Connected" } else { "Connecting" }, 14., FontWeight::SEMIBOLD, theme::soft()).flex_none().into_any_element()
+            let state = if m.signed_in() { "Connected" } else if m.open_step().is_some() { "Not connected" } else { "Connecting" };
+            label(state, 14., FontWeight::SEMIBOLD, theme::soft()).flex_none().into_any_element()
         };
         row("Spotify", "").child(state).into_any_element()
     }
@@ -352,7 +381,7 @@ impl Shell {
             Tab::Look => self.look_parts(p, cx),
             Tab::Sound => vec![self.equalizer_section(window, cx)],
             Tab::Keys => vec![self.keybinds_section(cx)],
-            Tab::Mini if p.overlay => vec![self.mini_place(p, cx)],
+            Tab::Mini => vec![self.mini_place(p, cx)],
             Tab::Popups if p.notify_track_change => vec![self.popup_place(p, cx)],
             _ => Vec::new(),
         }
@@ -466,6 +495,9 @@ impl Shell {
             }
             out
         };
+        if super::room::phone() {
+            return self.phone_settings(looking, open, inside, &p, cx);
+        }
         let across = self.main_w - 2. * super::room::page_x() < BESIDE;
         let cards = div().relative().w(px(self.settings_w())).flex().flex_col().gap(px(20.)).children(inside);
         let moved = ("settings-cards", if looking { usize::MAX } else { open as usize });
@@ -479,12 +511,113 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(self.hello("Settings"))
+                    .child(self.hello("Settings").pb(px(4.)))
                     .child(self.find_field(cx))
                     .child(self.group_list((!looking).then_some(open), across, cx)),
             )
-            .child(div().debug_selector(|| "settings".into()).min_w_0().when(!across, |d| d.pt(px(theme::skin().title + 16.))).child(super::menu::slide(cards, moved, 0., 8.)))
+            .child(div().debug_selector(|| "settings".into()).min_w_0().when(!across, |d| d.pt(px(theme::skin().title + 20.))).child(super::menu::slide(cards, moved, 0., 8.)))
             .into_any_element()
+    }
+}
+
+impl Shell {
+    /// The settings on a phone: big buttons for what people change most, then every group on a page of its own.
+    fn phone_settings(&mut self, looking: bool, open: Tab, inside: Vec<AnyElement>, p: &Prefs, cx: &mut Context<Self>) -> AnyElement {
+        let page = super::pages::page();
+        let cards = |inside: Vec<AnyElement>| div().debug_selector(|| "settings".into()).flex().flex_col().gap(px(20.)).children(inside);
+        if self.settings.inside && !looking {
+            let head = div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(super::pages::back_button("settings-back").ml(px(-10.)).on_click(cx.listener(|this, _, _, cx| this.visit_settings(cx))))
+                .child(self.hello(open.name()));
+            return page.child(head).child(super::menu::slide(cards(inside), ("settings-cards", open as usize), 16., 0.)).into_any_element();
+        }
+        // Liquid glass has the settings in its menu. The others come here from Home.
+        let back = (super::layouts::kind() != super::layouts::Kind::Glass).then(|| {
+            super::pages::back_button("settings-leave").ml(px(-10.)).on_click(cx.listener(|this, _, _, cx| {
+                if this.model.read(cx).history.can_back() { this.step(false, cx) } else { this.go(engine::nav::Route::Home, cx) }
+            }))
+        });
+        let find = div()
+            .id("settings-look")
+            .debug_selector(|| "settings-look".into())
+            .size(px(44.))
+            .mr(px(-10.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .hot(theme::haze())
+            .child(icon("search", 20., theme::text()))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.settings.looks = !this.settings.looks;
+                this.settings.find.update(cx, |f, cx| f.set_text("", cx));
+                if this.settings.looks {
+                    let focus = this.settings.find.read(cx).focus_handle(cx);
+                    window.focus(&focus, cx);
+                }
+                cx.notify();
+            }));
+        let head = div().flex().items_center().gap(px(4.)).children(back).child(self.hello("Settings").flex_1().min_w_0()).child(find);
+        let page = page.child(head).children((looking || self.settings.looks).then(|| self.find_field(cx)));
+        if looking {
+            return page.child(cards(inside)).into_any_element();
+        }
+        let wide = ((self.main_w - 2. * super::room::page_x() - 12.) / 2.).floor();
+        let sleeps = self.model.read(cx).sleep_left(cx.background_executor().now());
+        let shuffle = self.model.read(cx).shuffle();
+        let big = |id: &'static str, name: &'static str, now: SharedString, on: bool| {
+            let (ink, soft) = if on { (theme::on_accent(), theme::on_accent()) } else { (theme::text(), theme::soft()) };
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .w(px(wide))
+                .h(px(80.))
+                .px(px(16.))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(6.))
+                .rounded(px(16.))
+                .cursor_pointer()
+                .map(|d| if on { d.bg(theme::accent()) } else { theme::pane(d, 16.).hot(theme::haze()) })
+                .child(label(name, 13., FontWeight::NORMAL, soft))
+                .child(label(now, 17., FontWeight::BOLD, ink).truncate())
+        };
+        let theme_now = p.look.theme;
+        let quick = [
+            big("quick-shuffle", "Shuffle", shuffle.name().into(), shuffle.mixes()).on_click(cx.listener(|this, _, _, cx| this.open_sheet(super::player_bar::Open::Shuffle, cx))),
+            big("quick-theme", "Theme", theme_now.name().into(), false).on_click(cx.listener(|this, _, _, cx| {
+                this.edit_prefs(cx, |p| {
+                    let all = engine::look::Theme::ALL;
+                    let at = all.iter().position(|&t| t == p.look.theme).unwrap_or(0);
+                    p.look.theme = all[(at + 1) % all.len()];
+                })
+            })),
+            big("quick-power", "Save power", if p.save_battery { "On" } else { "Off" }.into(), p.save_battery).on_click(cx.listener(|this, _, _, cx| this.edit_prefs(cx, |p| p.save_battery = !p.save_battery))),
+            big("quick-sleep", "Sleep timer", sleeps.clone().unwrap_or_else(|| "Off".into()).into(), sleeps.is_some()).on_click(cx.listener(|this, _, _, cx| this.open_sheet(super::player_bar::Open::Sleep, cx))),
+        ];
+        let groups = Tab::all().enumerate().map(|(i, tab)| {
+            div()
+                .id(("settings-tab", i))
+                .debug_selector(move || format!("settings-tab-{i}"))
+                .min_h(px(64.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .cursor_pointer()
+                .when(i > 0, |d| d.border_t_1().border_color(theme::line()))
+                .child(named(tab.name(), tab.about()))
+                .child(icon("forward", 16., theme::soft()))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_settings(tab, cx)))
+        });
+        let groups = card().debug_selector(|| "settings-tabs".into()).children(groups.collect::<Vec<_>>());
+        page.child(div().flex().flex_wrap().gap(px(12.)).children(quick)).child(groups).into_any_element()
     }
 }
 

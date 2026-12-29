@@ -47,10 +47,9 @@ impl Shell {
     /// Where a tap opens the page. The keyboard would cover half of it, so it waits for a tap on the field, or for a second one here.
     pub(super) fn visit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let here = matches!(self.model.read(cx).history.current(), Route::Search(_));
-        let behind = super::room::phone() && std::mem::take(&mut self.lib_open);
-        if !engine::mobile() || here && !behind {
+        if !engine::mobile() || here {
             self.open_search(window, cx);
-        } else if !here {
+        } else {
             self.go(Route::Search(String::new()), cx);
         }
         cx.notify();

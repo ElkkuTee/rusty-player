@@ -169,12 +169,10 @@ pub(super) fn tile(size: f32) -> AnyElement {
     div()
         .size(px(size))
         .flex_none()
-        .rounded(px(theme::corner(size)))
-        .bg(theme::raised())
         .flex()
         .items_center()
         .justify_center()
-        .child(icon("music", size * 0.42, theme::text()))
+        .child(icon("music", size * 0.5, theme::text()))
         .into_any_element()
 }
 

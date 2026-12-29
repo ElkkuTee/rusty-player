@@ -58,7 +58,7 @@ fn open(cx: &mut TestAppContext, (route, tab): (Route, Tab), library: bool, side
         let shell = cx.new(|cx| Shell::new(Backend { requests, messages, stopped }, cx));
         shell.update(cx, |shell, cx| {
             shell.lib_open = library;
-            shell.settings.more = true;
+            (shell.settings.more, shell.settings.inside) = (true, true);
             shell.model.update(cx, |m, _| {
                 m.prefs = Default::default();
                 // Most tests are about Liquid glass. `every_layout_fits` goes through the others.
@@ -275,6 +275,30 @@ fn picking_a_layout_changes_the_window_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_menu_only_leads_home_and_to_the_settings_during_sign_in(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    for &layout in Layout::ALL {
+        let (shell, _, cx) = open(cx, (Route::Home, Tab::Look), false, false, (1280., 800.));
+        shell.update(cx, |s, cx| {
+            s.model.update(cx, |m, _| m.prefs.look.layout = layout);
+            s.match_look(cx);
+        });
+        redraw(cx);
+        let (stays, leaves) = match layout {
+            Layout::Glass => (["rail-home", "rail-settings"], ["rail-search", "rail-drift", "rail-library"]),
+            _ => (["go-home", "go-settings"], ["go-drift", if layout == Layout::Library { "lib-all" } else { "go-library" }, "top-search"]),
+        };
+        assert!(stays.iter().chain(&leaves).all(|name| place(cx, name).is_some()), "{layout:?}");
+        shell.update(cx, |s, cx| s.model.update(cx, |m, _| (m.setup.status, m.setup.begun, m.playback.signed_in) = (Default::default(), true, None)));
+        redraw(cx);
+        assert!(stays.iter().all(|name| place(cx, name).is_some()), "{layout:?} during sign-in");
+        assert!(leaves.iter().all(|name| place(cx, name).is_none()), "{layout:?} during sign-in");
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
 fn a_setting_is_found_by_typing(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
     let (shell, _, cx) = open(cx, (Route::Settings, Tab::Look), false, false, (1280., 800.));
@@ -292,10 +316,9 @@ fn a_setting_is_found_by_typing(cx: &mut TestAppContext) {
 
 const PARTS: [&str; 13] = ["home-song", "home-liked", "home-files", "home-lyrics", "search", "findings", "settings", "settings-tabs", "songs", "actions", "lyrics", "lyrics-song", "files-add"];
 
-fn every_page_fits_a_hand(cx: &mut TestAppContext, room: (f32, f32), text_pct: u16) {
+fn every_page_fits_a_tablet_window(cx: &mut TestAppContext, room: (f32, f32), text_pct: u16) {
     cx.update(|cx| cx.set_reduce_motion(true));
     engine::PRETEND.set(Some(room));
-    let phone = room.0 < 600. || room.1 < 480.;
     for at in routes().into_iter().chain([(Route::Files(engine::files::ALL.into()), Tab::Look)]) {
         let what = format!("{at:?} in {room:?} with {text_pct}% letters");
         let (shell, _, cx) = open(cx, at, false, false, room);
@@ -306,14 +329,8 @@ fn every_page_fits_a_hand(cx: &mut TestAppContext, room: (f32, f32), text_pct: u
         redraw(cx);
         let mut spot = |name| place(cx, name);
         let (main, player) = (spot("main").expect("no main"), spot("player").expect("no player"));
-        assert_eq!(spot("nav").is_some(), phone, "{what}: the buttons at the bottom");
-        assert_eq!(spot("rail").is_some(), !phone, "{what}: the rail");
+        assert!(spot("nav").is_none() && spot("rail").is_some(), "{what}: a tablet has the rail");
         assert!(player.left() >= px(12.) && player.right() <= px(room.0 - 12.) && player.bottom() <= px(room.1 - 12.), "{what}: player {player:?}");
-        if let Some(nav) = spot("nav") {
-            assert!(nav.left() >= px(12.) && nav.right() <= px(room.0 - 12.) && near(nav.bottom(), room.1 - 12.), "{what}: buttons {nav:?}");
-            assert!(player.bottom() <= nav.top() || player.right() <= nav.left(), "{what}: {player:?} covers {nav:?}");
-            assert!(near(main.size.width, room.0), "{what}: main {main:?}");
-        }
         for name in PARTS {
             let Some(part) = spot(name) else { continue };
             assert!(part.left() >= main.left() + px(11.) && part.right() <= main.right() - px(11.), "{what}: {name} {part:?} sticks out of {main:?}");
@@ -330,33 +347,208 @@ fn every_page_fits_a_hand(cx: &mut TestAppContext, room: (f32, f32), text_pct: u
             redraw(cx);
             let body = place(cx, card).unwrap_or_else(|| panic!("{what}: no {card}"));
             assert!(body.left() >= px(0.) && body.right() <= px(room.0) && body.bottom() <= px(room.1), "{what}: {card} {body:?}");
-            if let Some(play) = place(cx, "sheet-play").filter(|_| phone && open_it > 0) {
-                assert!(play.bottom() <= px(room.1 - 12.) && play.right() <= px(room.0 - 12.), "{what}: the big play button {play:?}");
-                assert!(body.bottom() <= play.top() || body.right() <= play.left(), "{what}: {card} {body:?} runs into {play:?}");
-            }
         }
         cx.update(|window, _| window.remove_window());
         cx.run_until_parked();
     }
 }
 
-macro_rules! every_page_fits_a_hand {
+macro_rules! every_page_fits_a_tablet_window {
     ($($name:ident: $room:expr, $letters:expr;)+) => {
         $(#[gpui::test]
         fn $name(cx: &mut TestAppContext) {
-            every_page_fits_a_hand(cx, $room, $letters);
+            every_page_fits_a_tablet_window(cx, $room, $letters);
         })+
     };
 }
 
-every_page_fits_a_hand! {
-    every_page_fits_a_tiny_phone: (320., 568.), 100;
-    every_page_fits_a_small_phone_with_big_letters: (360., 640.), 120;
-    every_page_fits_a_usual_phone: (411., 891.), 100;
-    every_page_fits_a_phone_on_its_side: (891., 411.), 100;
+every_page_fits_a_tablet_window! {
     every_page_fits_a_small_tablet: (600., 960.), 100;
     every_page_fits_a_tablet: (800., 1280.), 120;
     every_page_fits_a_tablet_on_its_side: (1280., 800.), 100;
+}
+
+/// Everything a layout has to do on a phone: nothing sticks out, nothing covers the buttons, and a thumb hits all of them.
+fn a_layout_fits_a_hand(cx: &mut TestAppContext, layout: Layout, rooms: &[((f32, f32), u16)]) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let more = [(Route::Library, Tab::Look), (Route::Files(engine::files::ALL.into()), Tab::Look)];
+    for &(room, text_pct) in rooms {
+        engine::PRETEND.set(Some(room));
+        let screen = Bounds { origin: point(px(0.), px(0.)), size: size(px(room.0), px(room.1)) };
+        let inside = |part: Bounds<Pixels>| part.left() >= px(-0.5) && part.top() >= px(-0.5) && part.right() <= px(room.0 + 0.5) && part.bottom() <= px(room.1 + 0.5);
+        let apart = |a: Bounds<Pixels>, b: Bounds<Pixels>| a.bottom() <= b.top() + px(1.) || b.bottom() <= a.top() + px(1.) || a.right() <= b.left() + px(1.) || b.right() <= a.left() + px(1.);
+        for at in routes().into_iter().chain(more.clone()) {
+            let what = format!("{layout:?} {at:?} in {room:?}");
+            let (shell, _, cx) = open(cx, at.clone(), false, false, room);
+            shell.update(cx, |s, cx| {
+                s.model.update(cx, |m, _| m.prefs.look = Look { layout, text_pct, ..Default::default() });
+                s.match_look(cx);
+            });
+            redraw(cx);
+            let hand = super::hand::now();
+            let (main, nav) = (place(cx, "main").expect("no page"), place(cx, "nav").unwrap_or_else(|| panic!("{what}: no buttons")));
+            assert!(inside(main) && inside(nav), "{what}: page {main:?}, buttons {nav:?}");
+            assert_ne!(hand.song, super::hand::Song::None, "{what}: no song");
+            let player = place(cx, "player").unwrap_or_else(|| panic!("{what}: no player"));
+            if hand.song != super::hand::Song::Block {
+                assert!(inside(player) && apart(player, nav), "{what}: the song {player:?} and the buttons {nav:?}");
+            }
+            for name in ["nav-home", "nav-search", "nav-drift", "nav-library"] {
+                let button = place(cx, name).unwrap_or_else(|| panic!("{what}: no {name}"));
+                assert!(inside(button) && button.size.width >= px(44.) && button.size.height >= px(44.), "{what}: {name} {button:?}");
+            }
+            assert_eq!(place(cx, "nav-settings").is_some(), layout == Layout::Glass, "{what}: the settings are on Home in the others");
+            // What is left of the page between the song and the buttons.
+            let free = room.1 - hand.frame.above - hand.frame.top - hand.frame.floor;
+            assert!(free >= 250. && main.size.width >= px(230.), "{what}: {free} high and {:?} wide", main.size.width);
+            for name in PARTS.into_iter().chain(["home-place-0", "home-place-3", "recent-row", "block-1", "drift-go", "drift-stay", "home-settings"]) {
+                let Some(part) = place(cx, name) else { continue };
+                let edge = if name == "recent-row" { -0.5 } else { 7. };
+                assert!(part.left() >= main.left() + px(edge) && part.right() <= main.right() - px(edge), "{what}: {name} {part:?} sticks out of {main:?}");
+            }
+            if at.0 == Route::Drift {
+                let go = place(cx, "drift-go").expect("no button");
+                assert!(go.bottom() <= px(room.1 - hand.frame.floor) && apart(go, nav), "{what}: {go:?} runs under the buttons {nav:?}");
+                let (genre, dial) = (place(cx, "drift-genre").expect("no genre"), place(cx, "dial").expect("no dial"));
+                assert!(genre.bottom() <= dial.top() && dial.bottom() <= go.top() && genre.top() >= px(hand.frame.above), "{what}: {genre:?}, {dial:?}, {go:?}");
+            }
+            if at.0 != Route::Home {
+                cx.update(|window, _| window.remove_window());
+                cx.run_until_parked();
+                continue;
+            }
+            for (tab, dj) in [(SideTab::Playing, false), (SideTab::Queue, false), (SideTab::Playing, true)] {
+                shell.update(cx, |s, cx| {
+                    s.model.update(cx, |m, cx| {
+                        (m.side_open, m.side_tab) = (true, tab);
+                        m.playback.saved = Some(true);
+                        m.playback.context = dj.then(|| Song { uri: super::dj::DJ.into(), ..Default::default() }.into());
+                        cx.notify();
+                    });
+                });
+                redraw(cx);
+                let last = if dj { "sheet-dj" } else { "sheet-repeat" };
+                assert_eq!(place(cx, "sheet-shuffle").is_some(), !dj, "{what}: the DJ allows no shuffle");
+                for name in ["sheet-close", "sheet-more", "sheet-prev", "sheet-play", "sheet-next", last, "sheet-like", "sheet-next-up", "sheet-lyrics", "sheet-devices", "sleep"] {
+                    let button = place(cx, name).unwrap_or_else(|| panic!("{what}: no {name}"));
+                    assert!(inside(button) && button.size.width >= px(44.) && button.size.height >= px(44.), "{what}: {name} {button:?}");
+                    let above = place(cx, "sheet-side").expect("no cover");
+                    assert!(apart(button, above), "{what}: {name} {button:?} runs into {above:?}");
+                }
+            }
+            for (open, card) in [(super::player_bar::Open::Shuffle, "ways"), (super::player_bar::Open::Sleep, "sleep-card"), (super::player_bar::Open::More, "more-card")] {
+                shell.update(cx, |s, cx| s.open_sheet(open, cx));
+                redraw(cx);
+                let part = place(cx, card).unwrap_or_else(|| panic!("{what}: no {card}"));
+                assert!(inside(part) && part.size.height > px(150.), "{what}: {card} {part:?} in {screen:?}");
+            }
+            shell.update(cx, |s, cx| s.close_sheet(cx));
+            redraw(cx);
+            assert!(place(cx, "more-card").is_none() && place(cx, "sheet-shade").is_none(), "{what}: the sheet closes");
+            cx.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+        }
+    }
+}
+
+macro_rules! a_layout_fits_a_hand {
+    ($($name:ident, $lying:ident: $layout:expr;)+) => {
+        $(#[gpui::test]
+        fn $name(cx: &mut TestAppContext) {
+            a_layout_fits_a_hand(cx, $layout, &[((320., 568.), 100), ((360., 640.), 120), ((390., 844.), 100), ((412., 915.), 120)]);
+        }
+        #[gpui::test]
+        fn $lying(cx: &mut TestAppContext) {
+            a_layout_fits_a_hand(cx, $layout, &[((891., 411.), 100), ((640., 360.), 100)]);
+        })+
+    };
+}
+
+a_layout_fits_a_hand! {
+    calm_fits_a_phone, calm_fits_a_phone_on_its_side: Layout::Calm;
+    library_fits_a_phone, library_fits_a_phone_on_its_side: Layout::Library;
+    stage_fits_a_phone, stage_fits_a_phone_on_its_side: Layout::Stage;
+    glass_fits_a_phone, glass_fits_a_phone_on_its_side: Layout::Glass;
+    tiles_fit_a_phone, tiles_fit_a_phone_on_its_side: Layout::Tiles;
+}
+
+#[gpui::test]
+fn the_song_above_the_page_makes_room_when_it_has_to(cx: &mut TestAppContext) {
+    use super::hand::Song as Shows;
+    cx.update(|cx| cx.set_reduce_motion(true));
+    engine::PRETEND.set(Some((390., 844.)));
+    let (shell, _, cx) = open(cx, (Route::Home, Tab::Look), false, false, (390., 844.));
+    shell.update(cx, |s, cx| {
+        s.model.update(cx, |m, _| m.prefs.look.layout = Layout::Stage);
+        s.match_look(cx);
+    });
+    redraw(cx);
+    let now = || super::hand::now().song;
+    assert_eq!(now(), Shows::Big);
+    press("song-size", cx);
+    assert_eq!(now(), Shows::Row, "the handle makes it small");
+    press("song-size", cx);
+    assert_eq!(now(), Shows::Big, "and big again");
+    press("nav-search", cx);
+    assert_eq!(now(), Shows::Row, "a search needs the room");
+    press("nav-drift", cx);
+    assert_eq!(now(), Shows::Big);
+    press("song-cover", cx);
+    assert!(place(cx, "sheet").is_some(), "the cover opens the big player");
+}
+
+#[gpui::test]
+fn the_blocks_on_a_phone_swap_places(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    engine::PRETEND.set(Some((390., 844.)));
+    let (shell, _, cx) = open(cx, (Route::Home, Tab::Look), false, false, (390., 844.));
+    shell.update(cx, |s, cx| {
+        s.model.update(cx, |m, _| m.prefs.look.layout = Layout::Tiles);
+        s.match_look(cx);
+    });
+    redraw(cx);
+    press("edit-blocks", cx);
+    press("block-1", cx);
+    press("block-3", cx);
+    assert_eq!(shell.read_with(cx, |s, cx| s.model.read(cx).prefs.tiles())[..4], [0, 3, 2, 1]);
+    press("edit-blocks", cx);
+    press("block-1", cx);
+    assert!(matches!(shell.read_with(cx, |s, cx| s.model.read(cx).history.current().clone()), Route::Files(_)), "now your files are there");
+}
+
+#[gpui::test]
+fn a_phone_opens_one_group_of_settings_at_a_time(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        super::shell::bind_keys(cx);
+    });
+    engine::PRETEND.set(Some((390., 844.)));
+    let (shell, _, cx) = open(cx, (Route::Home, Tab::Look), false, false, (390., 844.));
+    press("nav-settings", cx);
+    assert!(place(cx, "quick-shuffle").is_some() && place(cx, "settings-back").is_none());
+    let before = shell.read_with(cx, |s, cx| s.model.read(cx).prefs.look.theme);
+    press("quick-theme", cx);
+    assert_ne!(shell.read_with(cx, |s, cx| s.model.read(cx).prefs.look.theme), before);
+    press("quick-shuffle", cx);
+    assert!(place(cx, "ways").is_some());
+    cx.simulate_keystrokes("escape");
+    redraw(cx);
+    assert!(place(cx, "ways").is_none() && place(cx, "quick-shuffle").is_some(), "Back closes the sheet first");
+    press("settings-look", cx);
+    assert!(place(cx, "settings-find").is_some());
+    cx.simulate_keystrokes("escape");
+    redraw(cx);
+    cx.simulate_keystrokes("escape");
+    redraw(cx);
+    assert!(place(cx, "settings-find").is_none() && place(cx, "quick-shuffle").is_some(), "Back closes the search");
+    press("settings-tab-1", cx);
+    assert!(place(cx, "settings-back").is_some() && place(cx, "quick-shuffle").is_none());
+    cx.simulate_keystrokes("escape");
+    redraw(cx);
+    assert!(place(cx, "quick-shuffle").is_some(), "then the group");
+    cx.simulate_keystrokes("escape");
+    redraw(cx);
+    assert_eq!(shell.read_with(cx, |s, cx| s.model.read(cx).history.current().clone()), Route::Home, "then the page");
 }
 
 #[gpui::test]
@@ -383,13 +575,12 @@ fn back_closes_one_thing_at_a_time(cx: &mut TestAppContext) {
     assert!(place(cx, "sheet").is_some(), "the small player opens the big one");
     shell.update(cx, |s, cx| {
         s.bar.update(cx, |bar, cx| {
-            bar.open = Some(super::player_bar::Open::Sleep);
-            cx.notify();
+            bar.show(Some(super::player_bar::Open::Sleep), cx);
         })
     });
     redraw(cx);
     let card = place(cx, "sleep-card").expect("no sleep timer");
-    assert!(card.left() >= px(12.) && card.right() <= px(411. - 12.), "{card:?}");
+    assert!(card.left() >= px(8.) && card.right() <= px(411. - 8.), "{card:?}");
     back(cx);
     assert!(place(cx, "sleep-card").is_none() && place(cx, "sheet").is_some(), "Back closes the sleep timer before the player");
     back(cx);
@@ -488,7 +679,7 @@ fn a_song_list_goes_back_to_its_top_until_something_stops_it(cx: &mut TestAppCon
         shell.update(cx, |s, _| s.list_scroll.scroll_to(gpui::ListOffset { item_ix: 90, offset_in_item: px(0.) }));
         redraw(cx);
         let (button, songs, player) = (place(cx, "to-top").expect("no button"), place(cx, "songs").unwrap(), place(cx, "player").unwrap());
-        assert!(button.bottom() <= player.top() && button.right() <= songs.right() && button.top() > songs.top(), "{button:?} in {songs:?} over {player:?}");
+        assert!((button.bottom() <= player.top() || button.left() >= player.right()) && button.right() <= songs.right() && button.top() > songs.top(), "{button:?} in {songs:?} over {player:?}");
         cx.update(|_, cx| cx.set_reduce_motion(false));
         press("to-top", cx);
         assert!(shell.read_with(cx, |s, _| s.climb.going()));
@@ -589,32 +780,6 @@ fn enter_on_a_phone_searches_and_leaves_no_line_break(cx: &mut TestAppContext) {
     wait(cx, 1);
     assert!(std::iter::from_fn(|| asked.try_recv().ok()).any(|r| matches!(r, Request::Search(q) if q == "moon")), "without the wait for more letters");
     assert!(!typing(cx), "the results are what comes next");
-}
-
-#[gpui::test]
-fn the_buttons_of_the_big_player_stand_below_each_other(cx: &mut TestAppContext) {
-    cx.update(|cx| cx.set_reduce_motion(true));
-    for room in [(320., 568.), (411., 891.), (891., 411.)] {
-        engine::PRETEND.set(Some(room));
-        for saved in [None, Some(true)] {
-            let (shell, _, cx) = open(cx, (Route::Home, Tab::Look), false, true, room);
-            shell.update(cx, |s, cx| s.model.update(cx, |m, cx| {
-                m.playback.saved = saved;
-                cx.notify();
-            }));
-            redraw(cx);
-            let mut middle = |name: &'static str| place(cx, name).map(|b| f32::from(b.center().x));
-            for (above, below) in [("sheet-shuffle", "sheet-like"), ("sheet-prev", "sheet-lyrics"), ("sheet-play", "sheet-bar-queue"), ("sheet-next", "sheet-devices"), ("sheet-repeat", "sleep")] {
-                let (Some(top), Some(low)) = (middle(above), middle(below)) else {
-                    assert!(below == "sheet-like" && saved.is_none(), "no {above} or {below} in {room:?}");
-                    continue;
-                };
-                assert!((top - low).abs() < 0.6, "{above} at {top}, {below} at {low} in {room:?}");
-            }
-            cx.update(|window, _| window.remove_window());
-            cx.run_until_parked();
-        }
-    }
 }
 
 #[gpui::test]
@@ -1302,10 +1467,7 @@ fn the_sleep_timer_takes_a_time_of_your_own(cx: &mut TestAppContext) {
         engine::PRETEND.set(room);
         let (shell, _, cx) = open(cx, (Route::Home, Tab::Look), false, room.is_some(), room.unwrap_or((1280., 800.)));
         let (bar, model) = shell.read_with(cx, |s, _| (s.bar.clone(), s.model.clone()));
-        bar.update(cx, |b, cx| {
-            b.open = Some(super::player_bar::Open::Sleep);
-            cx.notify();
-        });
+        bar.update(cx, |b, cx| b.show(Some(super::player_bar::Open::Sleep), cx));
         redraw(cx);
         let (card, more) = (place(cx, "sleep-card").expect("no card"), place(cx, "sleep-more").expect("no button"));
         assert!(more.right() <= card.right() && card.left() >= px(0.), "{more:?} in {card:?}");

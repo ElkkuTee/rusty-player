@@ -68,6 +68,8 @@ fn arrange(tracks: &[&Track], mode: Shuffle, heard: &HashSet<u32>, rng: &mut imp
         }
         Shuffle::Rediscover if dated => {
             let mut old = tracks.to_vec();
+            // Songs that came all at once have the same date, and the list must not decide their order.
+            old.shuffle(rng);
             old.sort_by(|a, b| a.added.cmp(&b.added));
             let n = old.len() as f32;
             let mut loose: Vec<(f32, &Track)> = old.into_iter().enumerate().map(|(i, t)| (i as f32 / n + rng.random::<f32>() * LOOSE, t)).collect();
@@ -432,6 +434,14 @@ mod tests {
         }
         let one: Vec<Track> = (0..50).map(|i| track(i, 1)).collect();
         assert_eq!(Mix::new(None, &one, true, Shuffle::Fresh, None, &HashSet::new()).unwrap().len(), 50, "a list by one artist still plays");
+    }
+
+    #[test]
+    fn rediscover_mixes_songs_that_were_added_together() {
+        let same: Vec<Track> = (0..200).map(|i| Track { added: "2026-08-26".into(), ..track(i, 50) }).collect();
+        let order = || Mix::new(None, &same, true, Shuffle::Rediscover, None, &HashSet::new()).unwrap().order;
+        let early = order().iter().take(50).filter(|u| u[2..].parse::<usize>().unwrap() < 50).count();
+        assert!(early < 35, "{early} of the first 50 are the first ones of the list");
     }
 
     #[test]

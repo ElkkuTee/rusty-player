@@ -152,6 +152,10 @@ impl Model {
         self.request(Request::LoadPage(route));
     }
 
+    pub(super) fn plays_list(&self, list: &str) -> bool {
+        self.front().is_some() && self.playing_list().as_deref() == Some(list)
+    }
+
     fn playing_list(&self) -> Option<String> {
         let mixed = self.mixing.mix.as_ref().and_then(|m| m.list.clone());
         let started = || self.list.as_ref().and_then(|o| o.context.clone());

@@ -195,6 +195,8 @@ pub struct Shell {
     pub(super) binds: super::keybinds::Binds,
     pub(super) files_shown: super::files::Shown,
     pub(super) phone_told: Option<super::device::Told>,
+    /// On a phone with the Stage layout, the person made the song above the page small.
+    pub(super) song_small: bool,
 }
 
 impl Shell {
@@ -431,6 +433,7 @@ impl Shell {
             binds,
             files_shown: Default::default(),
             phone_told: None,
+            song_small: false,
         };
         shell.match_look(cx);
         shell.settle_look();
@@ -553,11 +556,11 @@ impl Shell {
         if !matches!(route, Route::Search(_)) {
             self.search.update(cx, |s, cx| s.set_text("", cx));
         }
-        if super::room::phone() {
-            self.lib_open = false;
-        }
         self.reset_page_state(cx);
         self.model.update(cx, |m, cx| {
+            if super::room::phone() {
+                m.close_side();
+            }
             if let Route::Search(q) = m.history.current().clone() {
                 m.remember_search(&q);
             }
@@ -713,8 +716,8 @@ impl Shell {
     }
 
     /// The row at the top of Liquid glass. Pages scroll behind it.
-    pub(super) fn glass_strip(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let arrows = self.nav_arrows(cx);
+    pub(super) fn glass_strip(&mut self, menu: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let arrows = menu.then(|| self.nav_arrows(cx)).flatten();
         let update = self.update_button(cx);
         Self::drags(div())
             .absolute()
@@ -786,7 +789,6 @@ impl Shell {
         self.model.update(cx, |m, _| m.add_open = false);
         cx.notify();
     }
-
 }
 
 impl Render for Shell {
@@ -801,8 +803,7 @@ impl Render for Shell {
         }
         let door = self.model.read(cx).door();
         let outside = matches!(door, Door::Welcome | Door::NeedsPremium | Door::Done);
-        let song = self.model.read(cx).front().is_some() && door == Door::App;
-        let space = super::room::measure(window, song, engine::mobile());
+        let space = super::room::measure(window, engine::mobile());
         let phone = space.phone;
         if engine::mobile() {
             self.tell_phone(phone, cx);
@@ -817,12 +818,12 @@ impl Render for Shell {
             self.lib_open = true;
             self.lib_for_add = true;
         }
-        if !add && std::mem::take(&mut self.lib_for_add) || floats || outside || !phone && route_now == Route::Library {
+        if !add && std::mem::take(&mut self.lib_for_add) || floats || outside || route_now == Route::Library {
             self.lib_open = false;
         }
         let drawer = |open: bool, w: f32| if open { w + EDGE } else { 0. };
         let side_open = self.model.read(cx).side_open;
-        if !phone && self.lib_open && side_open && wide - EDGE - RAIL_W - GAP - drawer(true, LIB_W) - drawer(true, SIDE_W) < MAIN_LEAST {
+        if self.lib_open && side_open && wide - EDGE - RAIL_W - GAP - drawer(true, LIB_W) - drawer(true, SIDE_W) < MAIN_LEAST {
             if self.side_was_open {
                 self.model.update(cx, |m, _| m.close_side());
             } else {
@@ -843,12 +844,24 @@ impl Render for Shell {
             player: door == Door::App,
         };
         self.moving_blocks &= see.blocks;
-        if !phone {
+        if phone {
+            let m = self.model.read(cx);
+            let held = super::hand::Held {
+                song: see.player && (m.front().is_some() || m.dj_talks()),
+                blocks: see.blocks,
+                small: self.song_small || space.keys > 0. || matches!(route_now, Route::Search(_)),
+                lists: m.signed_in() && !m.signing_in(),
+            };
+            let hand = super::hand::hold(layout.dock(), &space, held);
+            super::hand::take(hand);
+            self.frame = hand.frame;
+        } else {
             self.frame = layout.frame(&see);
-            super::room::frame(&self.frame);
         }
+        super::room::frame(&self.frame);
+        let all = if phone { space.wide } else { wide };
         let space = super::room::now();
-        self.main_w = if phone { wide } else { wide - self.frame.left - self.frame.right };
+        self.main_w = all - self.frame.left - self.frame.right;
         self.dates = self.main_w > super::pages::DATES_ROOM
             && self.model.read(cx).pages.get(&route_now).is_some_and(|p| p.tracks.iter().any(|t| !t.added.is_empty()));
         self.heroes.frame(&route_now, window);
@@ -860,7 +873,6 @@ impl Render for Shell {
             Door::NeedsPremium => (self.needs_premium_page(cx), false),
             Door::Done => (self.ready_page(cx), false),
             Door::Setup(_) if route_now != Route::Settings => (self.setup_page(cx), true),
-            _ if phone && self.lib_open => (self.library_panel(window, cx), false),
             _ if self.lyrics.full || self.model.read(cx).song_only => (div().into_any_element(), false),
             _ => self.main_content(window, cx),
         };
@@ -879,7 +891,7 @@ impl Render for Shell {
             let page = div().id("main-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.main_scroll).child(super::motion::page_in(div().w_full().child(content), self.page_seq));
             let bar = super::scroll::bar(self.main_scroll.clone(), self.bar_held.clone()).right(px(6.)).top(px(space.top)).bottom(px(space.floor));
             // What scrolls by fades out behind the clock and the battery.
-            let under_clock = (phone && above > 0. && self.main_scroll.offset().y < gpui::px(-1.)).then(|| {
+            let under_clock = (phone && above > 0. && self.frame.above == 0. && self.main_scroll.offset().y < gpui::px(-1.)).then(|| {
                 let ink = theme::base();
                 let fade = gpui::linear_gradient(180., gpui::linear_color_stop(ink, 0.55), gpui::linear_color_stop(ink.opacity(0.), 1.));
                 div().absolute().top_0().left_0().right_0().h(px(above + 14.)).bg(fade)
@@ -895,6 +907,7 @@ impl Render for Shell {
         let reading = self.lyrics.full;
         let full = reading.then(|| div().relative().size_full().occlude().child(self.lyrics_page(true, window, cx)));
         let quick = self.quick_layer(window, cx);
+        let sheet = self.sheet_layer(window, cx);
         let menu = self.menu_layer(window, cx);
         let dialog = self.dialog_layer(window, cx);
         if window.focused(cx).is_none() {
@@ -931,11 +944,11 @@ impl Render for Shell {
         .absolute()
         .size_0();
         let toast = toast.map(|t| {
-            let pill = theme::floating(div(), 22.).max_w(px(if phone { space.wide - 24. } else { 560. })).px(px(20.)).py(px(11.)).child(label(t.clone(), 14., FontWeight::MEDIUM, theme::text()));
+            let pill = theme::floating(div(), 22.).max_w(px((self.main_w - 24.).min(560.))).px(px(20.)).py(px(11.)).child(label(t.clone(), 14., FontWeight::MEDIUM, theme::text()));
             let pill = super::menu::reveal(pill, SharedString::from(format!("toast|{t}")), 8.);
             let foot = if phone { space.floor } else { self.frame.floor.max(self.frame.below + 16.) };
             let foot = if picking { foot + 60. } else { foot };
-            row(foot).when(!phone, |d| d.left(px(self.frame.left)).right(px(self.frame.right))).child(pill)
+            row(foot).left(px(self.frame.left)).right(px(self.frame.right)).child(pill)
         });
         let root = div().id("root").child(super::touch::fingers()).child(self.climb.catch()).child(blur).child(self.wheel.catch());
         if phone {
@@ -947,6 +960,7 @@ impl Render for Shell {
                 .text_color(theme::text())
                 .font_family(theme::font())
                 .child(frame)
+                .children(sheet)
                 .children(quick)
                 .children(menu)
                 .children(dialog)

@@ -1,6 +1,7 @@
 //! Calm: a few big places, and the player in one card below them.
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
 
+use super::super::hand::Dock;
 use super::super::player_bar::BAR_H;
 use super::super::shell::{EDGE, SIDE_W, Shell};
 use super::super::theme::Skin;
@@ -31,11 +32,16 @@ impl Layout for Calm {
         BarStyle::Card
     }
 
+    fn dock(&self) -> Dock {
+        Dock::Card
+    }
+
     fn arrange(&self, shell: &mut Shell, main: AnyElement, see: &See, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
         let frame = self.frame(see);
         let low = frame.below;
         let menu = see.menu.then(|| {
-            let spot = |s: Spot, shell: &Shell, cx: &mut Context<Shell>| shell.tall_button(s, cx);
+            let places: Vec<_> = [Spot::Home, Spot::Drift, Spot::Library].into_iter().filter(|&s| shell.leads_to(s, cx)).collect();
+            let places: Vec<_> = places.into_iter().map(|s| shell.tall_button(s, cx)).collect();
             div()
                 .debug_selector(|| "menu".into())
                 .w(px(MENU_W))
@@ -47,11 +53,9 @@ impl Layout for Calm {
                 .flex_col()
                 .items_center()
                 .gap(px(4.))
-                .child(spot(Spot::Home, shell, cx))
-                .child(spot(Spot::Drift, shell, cx))
-                .child(spot(Spot::Library, shell, cx))
+                .children(places)
                 .child(div().flex_1())
-                .child(spot(Spot::Settings, shell, cx))
+                .child(shell.tall_button(Spot::Settings, cx))
         });
         let side = div().h_full().flex_none().pt(px(TOP)).pb(px(low)).occlude().child(shell.side.clone());
         let player = see.player.then(|| div().absolute().bottom(px(AROUND)).left(px(AROUND)).right(px(AROUND)).child(shell.player_part().w_full()));

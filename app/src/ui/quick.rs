@@ -74,7 +74,8 @@ fn rank(hit: &Hit, typed: &str) -> Option<usize> {
 impl Model {
     /// Everything the app itself can open or change.
     fn commands(&self) -> Vec<Hit> {
-        let mut out: Vec<Hit> = [Spot::Home, Spot::Drift, Spot::Library, Spot::Settings, Spot::NextUp].map(|s| Hit::new(s.name(), "Page", Go::To(s.route()))).into();
+        let spots = [Spot::Home, Spot::Drift, Spot::Library, Spot::Settings, Spot::NextUp];
+        let mut out: Vec<Hit> = spots.into_iter().filter(|&s| self.leads_to(s)).map(|s| Hit::new(s.name(), "Page", Go::To(s.route()))).collect();
         out.push(Hit::new("Liked Songs", "Playlist", Go::To(Route::Liked)));
         out.push(Hit::new("Your files", "Music on this device", Go::Files));
         if self.prefs.dj_x {
@@ -102,7 +103,7 @@ impl Model {
         let typed = typed.trim().to_lowercase();
         if typed.is_empty() {
             let recent = self.prefs.recent_searches.iter().take(4).map(|q| Hit::new(q.clone(), "You searched for this", Go::All(q.clone())));
-            let places = [Spot::Drift, Spot::Library, Spot::Settings].map(|s| Hit::new(s.name(), "Page", Go::To(s.route())));
+            let places = [Spot::Drift, Spot::Library, Spot::Settings].into_iter().filter(|&s| self.leads_to(s)).map(|s| Hit::new(s.name(), "Page", Go::To(s.route())));
             return recent.chain(places).collect();
         }
         let mut own: Vec<(usize, Hit)> = self.commands().into_iter().chain(self.own_lists()).filter_map(|h| Some((rank(&h, &typed)?, h))).collect();
@@ -337,6 +338,11 @@ mod tests {
         let (tx, _rx) = async_channel::unbounded();
         let mut m = Model::new(tx);
         m.prefs = Default::default();
+        m.setup.status.client_id = true;
+        (m.playback.logged_in, m.playback.signed_in) = (Some(false), Some(false));
+        assert!(m.hits("drift").iter().all(|h| h.name != "Drift"), "it needs Spotify");
+        (m.playback.logged_in, m.playback.signed_in) = (Some(true), Some(true));
+        m.playback.health = engine::player::Health::Running;
         m.library = Some(engine::web_api::library::Library {
             playlists: vec![engine::web_api::library::Card { uri: "spotify:playlist:1".into(), name: "Rainy drift".into(), ..Default::default() }],
             ..Default::default()

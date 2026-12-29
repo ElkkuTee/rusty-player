@@ -96,6 +96,7 @@ impl Model {
             Some(true) => "Connected".into(),
             _ if self.playback.other_account => OTHER_ACCOUNT.into(),
             Some(false) if self.playback.pairing_ended => self.login_trouble(),
+            _ if self.open_step().is_some() => "Not connected".into(),
             _ => "Connecting".into(),
         }
     }

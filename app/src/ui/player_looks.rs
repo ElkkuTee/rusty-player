@@ -127,6 +127,13 @@ impl PlayerBar {
         Some(div().flex().flex_none().items_center().gap(px(8.)).child(heart).children(back).into_any_element())
     }
 
+    /// Where the song comes from. Your own files have no sign.
+    pub(super) fn source(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let m = self.model.read(cx);
+        let uri = m.front().map(|i| i.uri.as_str()).or_else(|| m.signed_in().then_some(super::SPOTIFY))?;
+        (uri == super::SPOTIFY || uri.starts_with("spotify:")).then(|| super::spotify_sign("song-source", uri).into_any_element())
+    }
+
     /// Shuffle, back, play, next and repeat. Spotify's DJ allows neither shuffle nor repeat.
     fn controls_row(&self, gap: f32, play: f32, cx: &mut Context<Self>) -> gpui::Div {
         let (repeat, dj) = (self.model.read(cx).playback.repeat, self.model.read(cx).plays_dj());
@@ -235,7 +242,7 @@ impl PlayerBar {
         let mut left = div().flex_grow(1.).flex_basis(px(0.)).min_w_0().flex().items_center().gap(px(12.));
         if has_song {
             let cover = div().id("bar-cover").debug_selector(|| "bar-cover".into()).flex_none().cursor_pointer().child(self.cover(52., cx)).on_click(cx.listener(|this, _, _, cx| this.act(cx, Model::show_song)));
-            left = left.child(cover).child(self.names(Words::Row, cx)).children(self.like(true, cx));
+            left = left.child(cover).child(self.names(Words::Row, cx)).children(self.like(true, cx)).children(self.source(cx));
         } else if self.model.read(cx).dj_talks() {
             left = left.child(self.dj_words(cx));
         }
@@ -322,7 +329,7 @@ impl PlayerBar {
             .child(div().flex_1())
             .child(div().w_full().flex().justify_center().child(div().shadow(vec![theme::drop_shadow(0.3, 18., 44.)]).rounded(px(corner(cover))).child(picture)))
             .child(div().h(px(18.)))
-            .child(div().w_full().flex().items_center().justify_between().gap(px(12.)).child(words).children(self.like(false, cx)))
+            .child(div().w_full().flex().items_center().justify_between().gap(px(12.)).child(words).child(div().flex().flex_none().items_center().gap(px(8.)).children(self.like(false, cx)).children(self.source(cx))))
             .child(div().pt(px(18.)).child(self.time_row(cx)))
             .child(div().pt(px(14.)).child(self.controls_row(20., 60., cx)))
             .child(div().flex_1())
@@ -334,7 +341,7 @@ impl PlayerBar {
     fn block(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let has_song = self.model.read(cx).front().is_some();
         let head = if has_song {
-            div().w_full().flex().items_center().gap(px(14.)).child(self.cover(72., cx)).child(div().flex_1().min_w_0().child(self.names(Words::Big(18.), cx))).children(self.like(false, cx))
+            div().w_full().flex().items_center().gap(px(14.)).child(self.cover(72., cx)).child(div().flex_1().min_w_0().child(self.names(Words::Big(18.), cx))).children(self.like(false, cx)).children(self.source(cx))
         } else if self.model.read(cx).dj_talks() {
             div().h(px(72.)).flex().items_center().child(self.dj_words(cx))
         } else {
@@ -387,7 +394,7 @@ impl PlayerBar {
                     .flex()
                     .flex_col()
                     .gap(px(22.))
-                    .child(div().flex().items_end().justify_between().gap(px(12.)).child(words).children(self.like(false, cx)))
+                    .child(div().flex().items_end().justify_between().gap(px(12.)).child(words).child(div().flex().flex_none().items_center().gap(px(8.)).children(self.like(false, cx)).children(self.source(cx))))
                     .child(self.time_row(cx))
                     .child(self.controls_row(24., 72., cx))
                     .child(low)

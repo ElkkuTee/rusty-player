@@ -1,6 +1,7 @@
 //! Stage: the song stays big on the left, and every page opens beside it.
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
+use super::super::hand::Dock;
 use super::super::shell::Shell;
 use super::super::theme::{self, Skin};
 use super::super::zoom::px;
@@ -38,6 +39,10 @@ impl Layout for Stage {
 
     fn bar(&self) -> BarStyle {
         BarStyle::Column
+    }
+
+    fn dock(&self) -> Dock {
+        Dock::Buttons
     }
 
     fn shows_next(&self) -> bool {

@@ -95,6 +95,16 @@ impl Shell {
         Spot::of(self.model.read(cx).history.current())
     }
 
+    /// While someone signs in, the menu only leads home and to the settings.
+    pub(crate) fn signing_in(&self, cx: &Context<Self>) -> bool {
+        self.model.read(cx).signing_in()
+    }
+
+    /// Whether the menu leads to a place now. Drift needs Spotify.
+    pub(crate) fn leads_to(&self, spot: Spot, cx: &Context<Self>) -> bool {
+        self.model.read(cx).leads_to(spot)
+    }
+
     /// The bar of the player, which takes its look from the layout.
     pub(super) fn player_part(&self) -> gpui::Div {
         div().debug_selector(|| "player".into()).occlude().children(super::super::touch::steady()).child(self.bar.clone())
@@ -261,22 +271,27 @@ impl Shell {
         match middle {
             Middle::Search => {
                 let arrows = see.menu.then(|| self.nav_arrows(cx)).flatten();
+                let finds = see.menu && !self.signing_in(cx);
                 let side = || div().flex_1().flex_basis(px(0.)).min_w_0().flex().items_center();
                 row()
                     .left_0()
                     .right_0()
                     .pr(px(12.))
                     .child(side().child(logo).child(div().pl(px(24.)).children(arrows)))
-                    .children(see.menu.then(|| self.search_button(cx)))
+                    .children(finds.then(|| self.search_button(cx)))
                     .child(side().justify_end().child(ends.children(mini).children(self.window_buttons(window))))
                     .into_any_element()
             }
             Middle::Tabs(spots, song_w) => {
-                let tabs = see.menu.then(|| div().flex().flex_none().gap(px(4.)).children(spots.iter().map(|&s| self.tab(s, cx)).collect::<Vec<_>>()));
+                let signing = self.signing_in(cx);
+                let tabs = see.menu.then(|| {
+                    let spots: Vec<Spot> = spots.iter().copied().filter(|&s| self.leads_to(s, cx)).collect();
+                    div().flex().flex_none().gap(px(4.)).children(spots.into_iter().map(|s| self.tab(s, cx)).collect::<Vec<_>>())
+                });
                 let blocks = (see.blocks && see.menu).then(|| {
                     Self::top_button("edit-blocks", "grid", "Move the blocks", self.moving_blocks).on_click(cx.listener(|this, _, _, cx| this.move_blocks(cx)))
                 });
-                let find = see.menu.then(|| Self::top_button("top-search", "search", "Search", false).on_click(cx.listener(|this, _, window, cx| this.open_quick(window, cx))));
+                let find = (see.menu && !signing).then(|| Self::top_button("top-search", "search", "Search", false).on_click(cx.listener(|this, _, window, cx| this.open_quick(window, cx))));
                 let ends = ends.children(blocks).children(find).children(mini).children(self.window_buttons(window));
                 if song_w > 0. {
                     let full = Self::top_button("song-full", "full", "Only the song", false).on_click(cx.listener(|this, _, window, cx| this.show_alone(true, false, window, cx)));

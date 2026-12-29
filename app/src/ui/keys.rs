@@ -129,8 +129,7 @@ impl Shell {
         if self.dialog.take().is_some() || self.menu.take().is_some() || self.confirm_row.take().is_some() {
         } else if self.bar.read(cx).open.is_some() {
             self.bar.update(cx, |bar, cx| {
-                bar.open = None;
-                cx.notify();
+                bar.show(None, cx);
             });
         } else if self.quick.open {
             self.close_quick(window, cx);

@@ -29,6 +29,7 @@ If you don't have a phone with you, set `RUSTY_PLAYER_PHONE=411x891` and use `ca
 ## Testing safely
 
 * Set `RUSTY_PLAYER_DATA_ROOT` to an empty folder to start fresh. Your real settings and logins stay how they are.
+* Add `RUSTY_PLAYER_REAL_LOGIN=1` to that if you want to test with your own Spotify login. Then don't press Start over, because it deletes the real one.
 * Set `RUSTY_PLAYER_OFFLINE=1` when you don't need Spotify. If you call it too much it blocks your developer app for hours.
 * Set `RUSTY_PLAYER_CLIENT_ID` if you want to use another Client ID than the saved one.
 
@@ -69,9 +70,9 @@ The Android app needs a signing key. Run `packaging/new-android-key.ps1` once an
 | What | Where |
 |---|---|
 | Pages and panels | `app/src/ui/` |
-| Layouts | `app/src/ui/layouts/`, one file each. A new one needs a line in `engine/src/look.rs` and in `layouts/mod.rs` |
+| Layouts | `app/src/ui/layouts/`, one file each for the PC and the phone. A new one needs a line in `engine/src/look.rs` and in `layouts/mod.rs` |
 | Settings | One line each in `app/src/ui/options.rs`. They are saved by `engine/src/store.rs` |
-| Phone and tablet layout | `room.rs`, `phone.rs` and `touch.rs` in `app/src/ui/` |
+| Phone | In `app/src/ui/`: `hand.rs` says where the song and the buttons are in each layout, `phone.rs` draws them, `sheets.rs` has the panels that open from below, and `room.rs` and `touch.rs` handle the screen and fingers. Tablets use the PC layouts |
 | Everything below has no windows and no colours | `engine/src/` |
 | Spotify | `backend.rs`, `web_api/`, `player/` |
 | Shuffle and the queue | `mix.rs`, `queue.rs` |

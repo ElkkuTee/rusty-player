@@ -48,7 +48,9 @@ mod quick;
 mod equalizer;
 mod device;
 mod files;
+mod hand;
 mod phone;
+mod sheets;
 mod room;
 mod touch;
 mod ways;
@@ -217,7 +219,7 @@ pub struct Model {
     mixing: mixing::Mixing,
     /// Drift looks for its first songs.
     tuning: Option<drifting::Drift>,
-    switching_genre: bool,
+    switching_genre: Option<Instant>,
     members: HashMap<String, (String, HashSet<String>)>,
     notice_seq: u64,
     pub covers: Covers,
@@ -244,6 +246,7 @@ fn image_format(bytes: &[u8]) -> ImageFormat {
 impl Model {
     pub fn new(requests: async_channel::Sender<Request>) -> Self {
         let prefs = engine::store::Prefs::load();
+        engine::files::player::fade(prefs.fade_seconds);
         Self {
             playback: Playback::default(),
             me: None,
@@ -308,7 +311,7 @@ impl Model {
             orders: 0,
             mixing: mixing::Mixing::load(),
             tuning: None,
-            switching_genre: false,
+            switching_genre: None,
             members: HashMap::new(),
             notice_seq: 0,
             covers: Covers::default(),
@@ -786,6 +789,9 @@ impl Model {
 
     /// Whether the person sees which songs come next.
     pub fn next_shown(&self) -> bool {
+        if room::phone() {
+            return self.side_open && self.side_tab == SideTab::Queue;
+        }
         match layouts::kind() {
             layouts::Kind::Library if layouts::next_fits() => !self.prefs.next_away,
             layouts::Kind::Library | layouts::Kind::Stage => *self.history.current() == Route::NextUp,
@@ -795,6 +801,9 @@ impl Model {
     }
 
     pub fn toggle_next(&mut self) {
+        if room::phone() {
+            return self.show_side(SideTab::Queue);
+        }
         match layouts::kind() {
             layouts::Kind::Library if layouts::next_fits() => {
                 self.prefs.next_away = !self.prefs.next_away;
@@ -821,6 +830,10 @@ impl Model {
     }
 
     pub fn context_name(&self) -> Option<String> {
+        // Spotify gets the songs of a mixed list one by one, so only the app knows where they come from.
+        if let Some(mix) = self.mixing.mix.as_ref().filter(|_| self.mixing.drift.is_none()) {
+            return mix.list.as_deref().and_then(|l| self.list_words(l)).map(|(name, _)| name);
+        }
         let c = self.playback.context.as_ref()?;
         if !c.name().is_empty() {
             return Some(c.name().to_owned());
@@ -984,6 +997,7 @@ impl Model {
                 self.play_waiting();
                 self.see_start();
                 self.see_skip();
+                self.see_dj();
                 self.seek_after_restart();
                 if tells_volume && self.volume_asked.is_some_and(|t| t.elapsed() < VOLUME_ECHOES) {
                     self.playback.volume = volume;
@@ -1191,6 +1205,36 @@ pub fn open_page(url: &str, _cx: &mut gpui::App) {
 
 pub fn icon(name: &str, size: f32, color: Rgba) -> impl IntoElement {
     svg().path(format!("icons/{name}.svg")).size(px(size)).flex_none().text_color(color)
+}
+
+/// Spotify's sign belongs next to its songs, and leads to them there. Its rules: at least 21 px, and white or black on a colour.
+pub fn spotify_sign(id: &'static str, uri: &str) -> gpui::Stateful<Div> {
+    use gpui::prelude::*;
+    use touch::Hot as _;
+    let url = menu::web_link(uri);
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .size(px(32.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .hot(theme::haze())
+        .child(svg().path("brand/spotify.svg").size(px(22.)).text_color(theme::pure()))
+        .tooltip(tip("Listen on Spotify"))
+        .on_click(move |_, _, cx| open_page(&url, cx))
+}
+
+pub(super) const SPOTIFY: &str = "https://open.spotify.com";
+
+/// The sign with the name, for the end of a page. Its rules: at least 70 px wide.
+pub fn spotify_name(id: &'static str) -> gpui::Stateful<Div> {
+    use gpui::prelude::*;
+    let logo = svg().path("brand/spotify-name.svg").w(px(100.)).h(px(100. * 225.25 / 823.46)).flex_none().text_color(theme::pure());
+    div().id(id).debug_selector(move || id.into()).cursor_pointer().child(logo).tooltip(tip("Open Spotify")).on_click(|_, _, cx| open_page(SPOTIFY, cx))
 }
 
 /// A cover, whole and square with small corners. A picture of a person is round.

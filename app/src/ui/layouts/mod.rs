@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use gpui::{AnyElement, Context, Window};
 
+use super::hand::Dock;
 use super::shell::Shell;
 use super::theme::Skin;
 pub(super) use engine::look::Layout as Kind;
@@ -61,7 +62,7 @@ pub(super) enum BarStyle {
 }
 
 pub(super) trait Layout: Sync {
-    /// In a window that is smaller than this, Calm takes over.
+    /// In a window that is smaller than this, Calm takes over. On a phone every layout fits.
     fn least(&self) -> f32 {
         0.
     }
@@ -69,6 +70,8 @@ pub(super) trait Layout: Sync {
     fn frame(&self, see: &See) -> Frame;
     fn home(&self) -> HomeStyle;
     fn bar(&self) -> BarStyle;
+    /// How the bottom of a phone looks.
+    fn dock(&self) -> Dock;
     /// The next songs are always there, or have a page. If not, they slide open.
     fn shows_next(&self) -> bool {
         false
@@ -98,9 +101,9 @@ pub(super) fn kind() -> Kind {
     NOW.get()
 }
 
-/// The devices and the playlists for a song open in a card over the page. Liquid glass opens them in its own panels.
+/// The devices and the playlists for a song open in a card over the page. In a window, Liquid glass opens them in its own panels.
 pub(super) fn floats() -> bool {
-    !super::room::phone() && kind() != Kind::Glass
+    super::room::phone() || kind() != Kind::Glass
 }
 
 /// Whether the Library layout has room for the next songs beside a page.
@@ -115,7 +118,7 @@ pub(super) fn shows_next() -> bool {
 }
 
 pub(super) fn show(kind: Kind, wide: f32) {
-    let kind = if wide < of(kind).least() { Kind::Calm } else { kind };
+    let kind = if !super::room::phone() && wide < of(kind).least() { Kind::Calm } else { kind };
     NOW.set(kind);
     super::theme::wear(of(kind).skin());
 }

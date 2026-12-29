@@ -124,15 +124,13 @@ impl PlayerBar {
 
     pub(super) fn toggle_open(&mut self, what: Open, click: &gpui::ClickEvent, cx: &mut Context<Self>) {
         if !self.model.update(cx, |m, _| m.just_dismissed(click)) {
-            self.open = if self.open == Some(what) { None } else { Some(what) };
-            cx.notify();
+            self.show((self.open != Some(what)).then_some(what), cx);
         }
     }
 
     pub(super) fn close_open(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.open = None;
         self.model.update(cx, |m, _| m.dismiss_at(at));
-        cx.notify();
+        self.show(None, cx);
     }
 
     pub(super) fn button(id: &'static str, name: &str, size: f32, color: Rgba) -> gpui::Stateful<gpui::Div> {

@@ -1,6 +1,7 @@
 //! Library: your playlists on the left and the next songs on the right, always in sight.
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
 
+use super::super::hand::Dock;
 use super::super::player_bar::BAR_H;
 use super::super::shell::Shell;
 use super::super::theme::{self, Skin};
@@ -52,6 +53,10 @@ impl Layout for Library {
 
     fn bar(&self) -> BarStyle {
         BarStyle::Docked
+    }
+
+    fn dock(&self) -> Dock {
+        Dock::Bar
     }
 
     fn shows_next(&self) -> bool {

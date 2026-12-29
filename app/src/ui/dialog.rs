@@ -87,9 +87,9 @@ impl Shell {
     }
 
     pub(super) fn ask_delete(&mut self, uri: String, name: String, cx: &mut Context<Self>) {
-        let in_list = self.lib_open
+        let in_list = (self.lib_open || *self.model.read(cx).history.current() == engine::nav::Route::Library)
             && self.lib_filter == super::shell::LibFilter::Playlists
-            && !self.model.read(cx).prefs.lib_grid
+            && !self.lists_in_grid(cx)
             && self.lib_search.read(cx).text().is_empty();
         if in_list {
             self.confirm_row = Some(uri);

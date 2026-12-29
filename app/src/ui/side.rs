@@ -101,15 +101,22 @@ pub struct Side {
     held_rows: Rc<RefCell<Vec<Pixels>>>,
 }
 
+/// Everything of the big player on a phone that is not the cover.
+const PHONE_REST: f32 = 356.;
+
 /// As wide as the card, or as the phone lets it be with the buttons below it.
 fn art_w() -> f32 {
     let room = super::room::now();
-    if room.phone { (room.wide - 40.).min(room.tall * if room.side_by_side { 0.5 } else { 0.42 }) } else { 302. }
+    if !room.phone {
+        return 302.;
+    }
+    let (above, right, below, left) = room.covered;
+    let (wide, tall) = (room.wide - left - right, room.tall - above - below);
+    if room.lying { (wide * 0.42).min(tall - 40.) } else { (wide - 40.).min(tall - PHONE_REST) }.max(96.).floor()
 }
 
-fn side_w() -> f32 {
-    let room = super::room::now();
-    if room.phone { room.wide - 40. } else { SIDE_W }
+fn nothing_next(dj: bool) -> &'static str {
+    if dj { "The DJ picks the next song" } else { "Songs you play show up here" }
 }
 
 impl Side {
@@ -151,7 +158,7 @@ impl Side {
                 (name.into(), pick)
             })
             .collect();
-        div().flex_1().p(px(4.)).rounded_full().bg(theme::well()).child(super::pills::pills("side-tabs", items, at, 0., false, Some(side_w() - 86.), window))
+        div().flex_1().p(px(4.)).rounded_full().bg(theme::well()).child(super::pills::pills("side-tabs", items, at, 0., false, Some(SIDE_W - 86.), window))
     }
 
     fn close_button(id: &'static str, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -164,26 +171,24 @@ impl Side {
     }
 
     fn playing(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let phone = super::room::phone();
         let Some(item) = self.model.read(cx).front().cloned() else {
+            if phone {
+                let picture = if self.model.read(cx).dj_talks() { super::dj::tile(art_w()) } else { art(None, px(art_w()), false) };
+                return vec![div().flex_1().flex().items_center().justify_center().child(picture).into_any_element()];
+            }
             let text = label("Play a song and it shows up here", 14., FontWeight::NORMAL, theme::text_2());
             return vec![div().h(px(36.)).flex().items_center().justify_between().child(text).child(Self::close_button("side-close-empty", cx)).into_any_element()];
         };
         let cover = self.model.update(cx, |m, _| m.cover(item.cover("large")));
+        let picture = div().relative().flex_none().group("side-art").when(phone, |d| d.children(self.glow(18., 14., cx))).child(art(cover, px(art_w()), false));
+        if phone {
+            return vec![div().flex_1().flex().items_center().justify_center().child(picture).into_any_element()];
+        }
         let close = Self::close_button("side-close-art", cx).bg(theme::bar());
-        let phone = super::room::phone();
-        let picture = div()
-            .relative()
-            .flex_none()
-            .group("side-art")
-            .when(phone, |d| d.children(self.glow(18., 14., cx)))
-            .child(art(cover, px(art_w()), false))
-            .child(div().absolute().top(px(10.)).right(px(10.)).when(!phone, |d| d.opacity(0.).group_hover("side-art", |s| s.opacity(1.))).child(close));
-        let picture = if phone { div().flex_1().flex().items_center().justify_center().child(picture) } else { picture };
-        // The device list comes up over the words on a phone and would cut them in half.
-        let covered = phone && self.model.read(cx).devices_open;
+        let picture = picture.child(div().absolute().top(px(10.)).right(px(10.)).opacity(0.).group_hover("side-art", |s| s.opacity(1.)).child(close));
         let words = div()
-            .when(covered, |d| d.opacity(0.))
-            .px(px(if phone { 0. } else { 4. }))
+            .px(px(4.))
             .pt(px(8.))
             .flex_none()
             .flex()
@@ -192,9 +197,7 @@ impl Side {
             .child(label(item.name().to_owned(), 24., FontWeight::BOLD, theme::text()).line_height(gpui::relative(1.2)))
             .child(label(item.artists(), 15., FontWeight::NORMAL, theme::soft()));
         let mut out = vec![picture.into_any_element(), words.into_any_element()];
-        if !phone {
-            out.extend(self.queue_sections(Some(4), cx));
-        }
+        out.extend(self.queue_sections(Some(4), cx));
         out
     }
 
@@ -222,7 +225,7 @@ impl Side {
         });
     }
 
-    fn rows(&self, title: String, rows: Vec<Row>, cx: &mut Context<Self>) -> AnyElement {
+    fn rows(&self, title: Option<String>, rows: Vec<Row>, cx: &mut Context<Self>) -> AnyElement {
         let first_held = rows.iter().position(|r| matches!(r.tap, Tap::Held(_) | Tap::Gone(_)));
         let heights = self.held_rows.clone();
         div()
@@ -233,7 +236,7 @@ impl Side {
             })
             .flex()
             .flex_col()
-            .child(div().pt(px(8.)).pb(px(4.)).child(label(title, 13., FontWeight::BOLD, theme::text())))
+            .children(title.map(|t| div().px(px(6.)).pt(px(8.)).pb(px(4.)).child(label(t, 13., FontWeight::BOLD, theme::text()))))
             .children(rows.into_iter().enumerate().map(|(i, r)| {
                 let (uri, tap) = (r.uri, r.tap);
                 let name: gpui::SharedString = r.title.clone().into();
@@ -307,7 +310,7 @@ impl Side {
     fn queue_sections(&self, limit: Option<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let sections: Vec<(String, Vec<Row>)> = self.model.update(cx, |m, _| {
             let context = m.context_name();
-            let upcoming = m.next_up();
+            let (upcoming, dj) = (m.next_up(), m.plays_dj());
             let mut held: Vec<(Held, Tap)> = m.held.items().iter().cloned().enumerate().map(|(i, h)| (h, Tap::Held(i))).collect();
             for l in self.held_gone.iter() {
                 held.insert(l.at.min(held.len()), (l.item.clone(), Tap::Gone(l.at)));
@@ -329,7 +332,7 @@ impl Side {
                     ("Next from", None) => "Next up".to_owned(),
                     (t, _) => t.to_owned(),
                 };
-                for q in list {
+                for q in list.into_iter().filter(|q| !dj || !super::dj::is_talk(&q.item)) {
                     let small = q.item.cover("small").map(str::to_owned);
                     let tap = Tap::Skip(upcoming.iter().position(|e| std::ptr::eq(e, q)).unwrap_or(0));
                     flat.push((name.clone(), Row { image: m.cover(small.as_deref()), title: q.item.name().to_owned(), artist: q.item.artists(), uri: q.item.uri.clone(), time: Some(q.item.duration_ms()).filter(|ms| *ms > 0.).map(fmt_time).unwrap_or_default(), tap }));
@@ -353,7 +356,9 @@ impl Side {
             }
             sections
         });
-        sections.into_iter().map(|(t, rows)| self.rows(t, rows, cx)).collect()
+        // The header of the panel already says it.
+        let alone = self.part == Part::Next && sections.len() == 1 && sections[0].0 != QUEUED;
+        sections.into_iter().map(|(t, rows)| self.rows((!alone).then_some(t), rows, cx)).collect()
     }
 
     fn devices(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -367,14 +372,19 @@ impl Side {
             .flex()
             .flex_col()
             .child(
-                div().h(px(DEV_HEAD)).flex().items_center().justify_between().child(label("Devices".to_owned(), 13., FontWeight::BOLD, theme::text())).child(
-                    icon_button("devices-close", "close").on_click(cx.listener(|this, _, _, cx| {
-                        this.model.update(cx, |m, cx| {
-                            m.close_devices();
-                            cx.notify();
-                        })
-                    })),
-                ),
+                // Every sheet of a phone looks the same and closes with a tap beside it.
+                if super::room::phone() {
+                    div().h(px(DEV_HEAD)).px(px(6.)).child(label("Devices", 18., FontWeight::BOLD, theme::text()))
+                } else {
+                    div().h(px(DEV_HEAD)).flex().items_center().justify_between().child(label("Devices", 13., FontWeight::BOLD, theme::text())).child(
+                        icon_button("devices-close", "close").on_click(cx.listener(|this, _, _, cx| {
+                            this.model.update(cx, |m, cx| {
+                                m.close_devices();
+                                cx.notify();
+                            })
+                        })),
+                    )
+                },
             )
             .children(devices.into_iter().enumerate().map(|(i, d)| {
                 let target = d.id.clone();
@@ -443,7 +453,7 @@ impl Side {
         if rows.is_empty() {
             return Vec::new();
         }
-        vec![self.rows("Recently played".into(), rows, cx)]
+        vec![self.rows(None, rows, cx)]
     }
 }
 
@@ -457,7 +467,7 @@ impl Side {
             SideTab::Queue => {
                 let mut out = self.queue_sections(None, cx);
                 if out.is_empty() {
-                    let text = label("There is nothing in the queue", 14., FontWeight::NORMAL, theme::text_2());
+                    let text = label(nothing_next(self.model.read(cx).plays_dj()), 14., FontWeight::NORMAL, theme::text_2());
                     out.push(div().pt(px(32.)).flex().justify_center().child(text).into_any_element());
                 }
                 out
@@ -465,7 +475,7 @@ impl Side {
             SideTab::Recent => self.recent(cx),
         };
         let phone = super::room::phone();
-        let head = (tab != SideTab::Playing)
+        let head = (tab != SideTab::Playing && !phone)
             .then(|| div().relative().flex_none().flex().items_center().gap(px(8.)).child(self.tabs(window, cx)).child(Self::close_button("side-close", cx)));
         let glow = if tab == SideTab::Playing && !phone { self.glow(36., 30., cx) } else { None };
         let list = div().id("side-body").flex_1().min_h_0().overflow_y_scroll().children(super::touch::rides("side-body")).flex().flex_col().gap(px(8.)).when(phone, |d| d.mx(px(-GLOW_ROOM)).px(px(GLOW_ROOM))).children(body);
@@ -507,9 +517,8 @@ impl Side {
             .justify_between()
             .child(label("Next up", size, FontWeight::BOLD, theme::text()))
             .child(label(how, 13., FontWeight::NORMAL, theme::text_2()));
-        let rows = if dj { Vec::new() } else { self.queue_sections(None, cx) };
-        let words = if dj { "The DJ picks the next song" } else { "Songs you play show up here" };
-        let empty = rows.is_empty().then(|| label(words, 14., FontWeight::NORMAL, theme::text_2()).pt(px(8.)));
+        let rows = self.queue_sections(None, cx);
+        let empty = rows.is_empty().then(|| label(nothing_next(dj), 14., FontWeight::NORMAL, theme::text_2()).pt(px(8.)));
         let list = div().id("next-body").flex_1().min_h_0().overflow_y_scroll().children(super::touch::rides("next-body")).flex().flex_col().mx(px(-6.)).children(rows).children(empty.map(|e| div().px(px(6.)).child(e)));
         div().size_full().px(px(if page { super::room::page_x() } else { 20. })).pt(px(16.)).pb(px(8.)).flex().flex_col().gap(px(10.)).child(head).child(list).into_any_element()
     }
@@ -537,7 +546,7 @@ impl Render for Side {
         }
         let card = self.shown.shows(open).then(|| self.card(tab, window, cx));
         if super::room::phone() {
-            return div().size_full().flex().flex_col().child(div().flex_1().min_h_0().children(card)).child(self.devices(cx)).into_any_element();
+            return div().size_full().children(card).into_any_element();
         }
         div()
             .h_full()

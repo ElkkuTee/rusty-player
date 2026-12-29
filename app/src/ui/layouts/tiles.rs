@@ -1,6 +1,7 @@
 //! Tiles: Home is made of blocks that can swap places. The next songs and the player have a block of their own.
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
 
+use super::super::hand::Dock;
 use super::super::shell::{EDGE, Shell};
 use super::super::theme::{self, Skin};
 use super::super::zoom::px;
@@ -35,6 +36,10 @@ impl Layout for Tiles {
 
     fn bar(&self) -> BarStyle {
         BarStyle::Block
+    }
+
+    fn dock(&self) -> Dock {
+        Dock::Blocks
     }
 
     fn shows_next(&self) -> bool {

@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use gpui::{AnyElement, ClipboardItem, Context, Entity, Focusable, FontWeight, IntoElement, ParentElement, SharedString, Stateful, Styled, div, img, prelude::*};
 
+use super::layouts::parts::Spot;
 use super::menu::slide;
 use super::shell::Shell;
 use super::text_input::{InputEvent, TextInput};
@@ -23,6 +24,7 @@ const WAITING: &str = "Waiting for your browser";
 const BAD_ID: &str = "A Client ID is 32 letters and digits (0–9, a–f).";
 const BAD_KEY: &str = "That doesn't look like a player key. Use the Copy button on Spotify's key page.";
 const BAD_CODE: &str = "That isn't an invite code. Copy the whole code your friend sent.";
+const INVITE_CODE: &str = "Invite code";
 const PAGE_W: f32 = 560.;
 const CARD_PAD: f32 = 20.;
 const PICTURE_SCALE: f32 = 0.85;
@@ -117,7 +119,7 @@ pub struct State {
     id_error: bool,
     pub signing_in: bool,
     copied: bool,
-    begun: bool,
+    pub(super) begun: bool,
     /// Someone went back to the first screen, or to an earlier step.
     at_start: bool,
     again: Option<Stage>,
@@ -192,6 +194,23 @@ impl Model {
 
     pub fn open_step(&self) -> Option<Step> {
         self.steps().open_step()
+    }
+
+    /// Nothing is left to set up. While the app starts this is true before the sign-in is checked.
+    pub(super) fn has_spotify(&self) -> bool {
+        self.open_step().is_none()
+    }
+
+    pub(super) fn signing_in(&self) -> bool {
+        matches!(self.door(), Door::Setup(_))
+    }
+
+    pub(super) fn leads_to(&self, spot: Spot) -> bool {
+        match spot {
+            Spot::Home | Spot::Settings => true,
+            Spot::Drift => self.has_spotify(),
+            Spot::Library | Spot::NextUp => !self.signing_in(),
+        }
     }
 
     pub(super) fn door(&self) -> Door {
@@ -656,20 +675,22 @@ impl Shell {
 
     /// One thing that has to be copied, and whether that has happened.
     fn copied_row(&self, name: &'static str, had: bool, found: bool, cx: &mut Context<Self>) -> gpui::Div {
+        // The big button of that page already pastes.
+        let alone = name == INVITE_CODE;
         let done = had || found;
         let state = if found { "Found on your clipboard" } else if had { "Saved" } else { "Waiting for you to copy it" };
         let end = if done {
-            icon("check", 20., theme::accent()).into_any_element()
+            Some(icon("check", 20., theme::accent()).into_any_element())
         } else {
-            quiet_button(("setup-paste", usize::from(name == "Player key")), "Paste")
+            (!alone).then(|| quiet_button(("setup-paste", usize::from(name == "Player key")), "Paste")
                 .debug_selector(move || format!("setup-paste {name}"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     let copied = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
                     this.edit_setup(cx, |m| m.paste(&copied));
                 }))
-                .into_any_element()
+                .into_any_element())
         };
-        self.line(name, state).child(end)
+        self.line(name, state).children(end)
     }
 
     fn line(&self, name: &'static str, value: impl Into<SharedString>) -> gpui::Div {
@@ -703,7 +724,7 @@ impl Shell {
         let lines = match stage {
             Stage::Keys if engine::mobile() => vec![address(cx), self.copied_row("Client ID", had_id, id, cx)],
             Stage::Keys => vec![address(cx), self.copied_row("Client ID", had_id, id, cx), self.copied_row("Player key", had_key, key, cx)],
-            Stage::Code => vec![self.copied_row("Invite code", had_id, id, cx)],
+            Stage::Code => vec![self.copied_row(INVITE_CODE, had_id, id, cx)],
             Stage::PlayerKey => vec![self.copied_row("Player key", had_key, key, cx)],
             Stage::Account | Stage::Allow => Vec::new(),
         };

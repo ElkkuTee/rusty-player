@@ -15,8 +15,18 @@ pub fn test_root() -> Option<PathBuf> {
     std::env::var_os("RUSTY_PLAYER_DATA_ROOT").filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
+/// Whether logins are kept apart from the person's own ones. A test in its own folder can still ask for the real login.
+pub fn own_logins() -> bool {
+    cfg!(any(test, feature = "testing")) || test_root().is_some() && std::env::var_os("RUSTY_PLAYER_REAL_LOGIN").is_none()
+}
+
 pub fn data_root() -> Option<PathBuf> {
     test_root().or_else(|| if cfg!(any(test, feature = "testing")) { Some(std::env::temp_dir().join("rusty-player-tests")) } else { os::data_root() })
+}
+
+/// Where the player keeps its own login.
+pub fn login_root() -> Option<PathBuf> {
+    if own_logins() { data_root() } else { os::data_root() }
 }
 
 fn app_dir_in(root: &Path) -> PathBuf {

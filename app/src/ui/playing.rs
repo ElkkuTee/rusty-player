@@ -25,7 +25,7 @@ impl Model {
     }
 
     pub(super) fn front(&self) -> Option<&Entity> {
-        self.playback.item.as_ref()
+        self.playback.item.as_ref().filter(|i| !self.plays_dj() || !super::dj::is_talk(i))
     }
 
     pub(super) fn front_long(&self) -> f64 {

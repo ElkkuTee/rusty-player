@@ -247,6 +247,11 @@ pub fn contrast(a: Rgba, b: Rgba) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+/// White on a dark theme and black on a light one, for signs that allow nothing else.
+pub fn pure() -> Rgba {
+    if NOW.with(|n| is_light(&n.get())) { rgb(0x000000) } else { rgb(0xffffff) }
+}
+
 pub fn bright() -> Rgba {
     rgb(0xeef1fb)
 }
@@ -363,6 +368,9 @@ pub fn floating<E: Styled>(el: E, radius: f32) -> E {
 
 /// Like `floating`, for bars that lists scroll under all the time.
 pub fn docked<E: Styled>(el: E, radius: f32) -> E {
+    if !skin().glass {
+        return el.rounded(px(radius)).bg(over(bar(), base())).border_1().border_color(track()).shadow(vec![drop_shadow(0.34, 12., 36.)]);
+    }
     sheet(el, radius, over(float_top(), base()), over(float_low(), base()), track()).shadow(vec![drop_shadow(0.42, 22., 56.), rim(0.24)])
 }
 

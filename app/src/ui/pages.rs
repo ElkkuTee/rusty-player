@@ -71,8 +71,11 @@ impl Description {
 const CARD_MIN: f32 = 150.;
 const CARD_GAP: f32 = 20.;
 const COVER_W: f32 = 152.;
-const PHONE_COVER: f32 = 104.;
 const HEADER_H: f32 = 176.;
+/// The row with the way back, above the cover on a phone.
+const BACK_H: f32 = 44.;
+/// Below this height a phone shows a smaller cover, so that some songs are in sight.
+const SHORT: f32 = 470.;
 const FOLDED_H: f32 = 56.;
 const HOME_H: f32 = 176.;
 const HOME_LOW: f32 = 76.;
@@ -134,7 +137,7 @@ fn card_width(room: f32) -> f32 {
     ((room - CARD_GAP * (across - 1.)) / across).floor()
 }
 
-fn greeting(hour: Option<u16>) -> &'static str {
+pub(super) fn greeting(hour: Option<u16>) -> &'static str {
     match hour {
         Some(5..12) => "Good morning",
         Some(12..18) => "Good afternoon",
@@ -144,19 +147,19 @@ fn greeting(hour: Option<u16>) -> &'static str {
 }
 
 #[cfg(target_os = "windows")]
-fn hour() -> Option<u16> {
+pub(super) fn hour() -> Option<u16> {
     let mut now = Default::default();
     unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
     Some(now.wHour)
 }
 
 #[cfg(target_os = "macos")]
-fn hour() -> Option<u16> {
+pub(super) fn hour() -> Option<u16> {
     None
 }
 
 #[cfg(target_os = "android")]
-fn hour() -> Option<u16> {
+pub(super) fn hour() -> Option<u16> {
     let mut now = unsafe { std::mem::zeroed::<libc::tm>() };
     let at = unsafe { libc::time(std::ptr::null_mut()) };
     (!unsafe { libc::localtime_r(&at, &mut now) }.is_null()).then_some(now.tm_hour as u16)
@@ -236,6 +239,41 @@ fn profile_header(me: &Me, playlists: usize, lib: Option<&Library>) -> Header {
         round: true,
         ..Default::default()
     }
+}
+
+fn phone_cover() -> f32 {
+    let room = super::room::now();
+    if room.tall - super::hand::now().frame.above - room.floor < SHORT { 72. } else { 112. }
+}
+
+fn header_h() -> f32 {
+    if super::room::phone() { BACK_H + 8. + phone_cover() + 14. + 44. } else { HEADER_H }
+}
+
+pub(super) fn back_button(id: &'static str) -> gpui::Stateful<gpui::Div> {
+    use super::touch::Hot as _;
+    div().id(id).debug_selector(move || id.into()).size(px(BACK_H)).flex_none().flex().items_center().justify_center().rounded_full().cursor_pointer().hot(theme::haze()).child(icon("back", 22., theme::text()))
+}
+
+/// One of the two buttons below a cover on a phone. Both are equally wide.
+fn half_pill(id: &'static str, sign: &'static str, text: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
+    let ink = if on { theme::accent() } else { theme::text() };
+    div()
+        .id(id)
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .h(px(44.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(9.))
+        .rounded(px(22.))
+        .bg(theme::key())
+        .cursor_pointer()
+        .child(super::motion::halo(id, theme::haze(), 22.))
+        .child(icon(sign, 16., ink))
+        .child(label(text, 15., FontWeight::SEMIBOLD, ink))
 }
 
 const TITLE_LETTER: f32 = 0.56;
@@ -370,16 +408,20 @@ impl Shell {
         let row = kind.number().map(|n| n - 1);
         let picked = row.is_some_and(|i| self.is_picked(i, &t.uri));
         let cover = self.model.update(cx, |m, _| m.cover(t.cover.as_deref()));
-        let (tall, picture) = if kind.number().is_some() { (row_h(), 40.) } else { (theme::row_h(64.), 48.) };
+        let phone = super::room::phone();
+        // In blocks every song has its own.
+        let apart = phone && super::layouts::kind() == super::layouts::Kind::Tiles;
+        let (tall, picture) = if kind.number().is_some() { (row_h(), if phone && !apart { 46. } else { 40. }) } else { (theme::row_h(64.), 48.) };
         let title_color = if playing { theme::accent() } else { theme::text() };
         let track = t.clone();
         let menu_track = t.clone();
-        div()
+        let row = div()
             .id(id)
             .w_full()
-            .min_h(px(tall))
-            .py(px(8.))
-            .px(px(12.))
+            .min_h(px(if apart { tall - 6. } else { tall }))
+            .py(px(if phone { 4. } else { 8. }))
+            .px(px(if phone && !apart && !theme::skin().glass { 4. } else { 12. }))
+            .when(apart, |d| d.bg(theme::over(theme::panel(), theme::base())))
             .flex()
             .items_center()
             .gap(px(12.))
@@ -389,7 +431,7 @@ impl Shell {
             .when(playing, |d| d.bg(theme::accent().opacity(0.09)))
             .when(picked, |d| d.bg(theme::accent().opacity(0.2)))
             .child(super::motion::halo(id, theme::haze(), 16.))
-            .children(kind.number().map(|n| {
+            .children(kind.number().filter(|_| !phone || picked).map(|n| {
                 div()
                     .w(px(24.))
                     .flex_none()
@@ -445,8 +487,8 @@ impl Shell {
                     let target = if several.len() > 1 { Target::Tracks(several) } else { Target::Track(menu_track.clone()) };
                     this.open_menu(e.position, target, cx)
                 }),
-            )
-            .into_any_element()
+            );
+        if apart { div().w_full().py(px(3.)).child(row).into_any_element() } else { row.into_any_element() }
     }
 
     fn page_tint(&mut self, h: &Header, cx: &mut Context<Self>) -> gpui::Rgba {
@@ -456,11 +498,11 @@ impl Shell {
         self.model.update(cx, |m, cx| m.tint(h.image.as_deref(), cx)).unwrap_or(theme::selected())
     }
 
-    fn header(&mut self, h: &Header, length: Option<String>, actions: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
-        let meta = [h.meta.clone()].into_iter().chain(length).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-        let picture = self.model.update(cx, |m, _| m.cover(h.image.as_deref()));
+    fn header(&mut self, h: &Header, length: Option<String>, actions: Option<AnyElement>, extras: Vec<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
         let phone = super::room::phone();
-        let wide = if phone { PHONE_COVER } else { COVER_W };
+        let meta = [h.meta.clone()].into_iter().chain(length.filter(|_| !phone)).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+        let picture = self.model.update(cx, |m, _| m.cover(h.image.as_deref()));
+        let wide = if phone { phone_cover() } else { COVER_W };
         let size = px(wide);
         let radius = if h.round { wide / 2. } else { theme::corner(wide) };
         let cover = if is_liked_songs(h) {
@@ -491,11 +533,15 @@ impl Shell {
             d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.edit_playlist(h.uri.clone(), h.title.clone(), h.description.clone(), window, cx)))
         });
         if phone {
+            let back = back_button("page-back").ml(px(-10.)).on_click(cx.listener(|this, _, _, cx| {
+                if this.model.read(cx).history.can_back() { this.step(false, cx) } else { this.go(Route::Library, cx) }
+            }));
             return div()
-                .h(px(HEADER_H))
+                .h(px(header_h()))
                 .flex()
                 .flex_col()
                 .justify_between()
+                .child(div().h(px(BACK_H)).flex_none().flex().items_center().gap(px(10.)).child(back).child(div().flex_1()).children(extras))
                 .child(div().flex().items_center().gap(px(16.)).child(cover).child(div().flex_1().min_w_0().child(words)))
                 .children(actions)
                 .into_any_element();
@@ -508,6 +554,33 @@ impl Shell {
             .child(cover)
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(16.)).child(words).children(actions))
             .into_any_element()
+    }
+
+    /// What the two big buttons of a page do on a phone.
+    fn halves(&self, context: String, first: String, shuffle: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (here, playing, mixes) = {
+            let m = self.model.read(cx);
+            (m.plays_list(&context), m.heard().0, m.shuffle().mixes())
+        };
+        let mix = context.clone();
+        let play = if here && playing { half_pill("page-play", "pause", "Pause", false) } else { half_pill("page-play", "play", "Play", false) };
+        let play = play.on_click(cx.listener(move |this, _, _, cx| {
+            this.model.update(cx, |m, cx| {
+                if here { m.toggle_play() } else { m.play_list(context.clone(), first.clone()) }
+                m.tell_if_waiting(cx);
+                cx.notify();
+            })
+        }));
+        let shuffle = shuffle.then(|| {
+            half_pill("page-shuffle", "shuffle", "Shuffle", mixes).on_click(cx.listener(move |this, _, _, cx| {
+                this.model.update(cx, |m, cx| {
+                    m.play_shuffled(mix.clone());
+                    m.tell_if_waiting(cx);
+                    cx.notify();
+                })
+            }))
+        });
+        div().debug_selector(|| "actions".into()).w_full().flex().gap(px(10.)).child(play).children(shuffle).into_any_element()
     }
 
     fn description(&self, h: &Header) -> AnyElement {
@@ -640,6 +713,7 @@ impl Shell {
                 .tooltip(super::tip(tip))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_doubles(&twins, cx)))
         });
+        let phone = super::room::phone();
         let locate = playing_at.filter(|_| !narrow).map(|at| {
             round_button("locate", "locate", theme::text()).tooltip(super::tip("Go to the song that is playing")).on_click(cx.listener(move |this, _, _, cx| {
                 let rows = (unpx(this.list_scroll.viewport_bounds().size.height) / row_h()) as usize;
@@ -647,7 +721,6 @@ impl Shell {
                 cx.notify();
             }))
         });
-        let phone = super::room::phone();
         let finding = focused || !filter_text.is_empty();
         // The folded bar of a phone has no room for the name, the field and all the buttons at once.
         let tight = phone && folded && finding;
@@ -672,6 +745,34 @@ impl Shell {
             .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&filter_focus, cx))
             .child(icon("search", 18., theme::text()))
             .child(div().flex_1().min_w_0().child(self.filter.clone()));
+        if phone {
+            let halves = (!folded).then(|| self.halves(page.header.uri.clone(), first.clone(), true, cx));
+            let mut extras: Vec<AnyElement> = if all_files { self.files_actions(true, cx) } else { Vec::new() };
+            extras.extend(save);
+            extras.extend(find_twins.map(IntoElement::into_any_element));
+            extras.push(find.into_any_element());
+            let bar = folded.then(|| {
+                let title = label(page.header.title.clone(), 20., FontWeight::BOLD, theme::text()).flex_1().min_w_0().truncate();
+                let play = {
+                    let (here, playing) = { let m = self.model.read(cx); (m.plays_list(&page.header.uri), m.heard().0) };
+                    let (uri, first) = (page.header.uri.clone(), first.clone());
+                    round_button("page-play", if here && playing { "pause" } else { "play" }, theme::text()).on_click(cx.listener(move |this, _, _, cx| {
+                        this.model.update(cx, |m, cx| {
+                            if here { m.toggle_play() } else { m.play_list(uri.clone(), first.clone()) }
+                            m.tell_if_waiting(cx);
+                            cx.notify();
+                        })
+                    }))
+                };
+                let back = back_button("page-back").ml(px(-10.)).on_click(cx.listener(|this, _, _, cx| {
+                    if this.model.read(cx).history.can_back() { this.step(false, cx) } else { this.go(Route::Library, cx) }
+                }));
+                let find = extras.pop();
+                super::menu::reveal(div().h(px(FOLDED_H)).flex().items_center().gap(px(10.)).child(back).children((!tight).then_some(title)).children((!tight).then_some(play)).children(find), "page-fold-title", 8.).into_any_element()
+            });
+            let header = self.header(&page.header, length, halves, extras, cx);
+            return self.song_page(route, header, bar, None, all_files, context, uris, window, cx);
+        }
         let actions = div()
             .debug_selector(|| "actions".into())
             .flex()
@@ -689,7 +790,7 @@ impl Shell {
             .when(!phone || !folded || finding, |d| d.child(find))
             .into_any_element();
         let (in_header, in_bar) = if folded { (None, Some(actions)) } else { (Some(actions), None) };
-        let header = self.header(&page.header, length, in_header, cx);
+        let header = self.header(&page.header, length, in_header, Vec::new(), cx);
         let fold_cover = if all_files {
             super::files::tile(44.)
         } else if is_liked_songs(&page.header) {
@@ -700,7 +801,7 @@ impl Shell {
         };
         let bar = in_bar.map(|actions| {
             let title = label(page.header.title.clone(), 22., FontWeight::BOLD, theme::text()).flex_1().min_w_0().truncate();
-            super::menu::reveal(div().h(px(FOLDED_H)).flex().items_center().gap(px(14.)).child(fold_cover).children((!tight).then_some(title)).child(actions), "page-fold-title", 8.)
+            super::menu::reveal(div().h(px(FOLDED_H)).flex().items_center().gap(px(14.)).child(fold_cover).children((!tight).then_some(title)).child(actions), "page-fold-title", 8.).into_any_element()
         });
 
         let columns = div()
@@ -726,6 +827,24 @@ impl Shell {
             .when(self.dates, |d| d.child(div().w(px(DATE_W)).flex_none().child(self.sort_head("col-added", "Added", SortKey::Added, cx))))
             .child(div().w(px(52.)).flex_none().flex().justify_end().child(self.sort_head("col-time", "Time", SortKey::Duration, cx)));
 
+        self.song_page(route, header, bar, Some(columns.into_any_element()), all_files, context, uris, window, cx)
+    }
+
+    /// The header, what is left of it while someone reads on, and the songs.
+    #[allow(clippy::too_many_arguments)]
+    fn song_page(
+        &mut self,
+        route: &Route,
+        header: AnyElement,
+        bar: Option<AnyElement>,
+        columns: Option<AnyElement>,
+        all_files: bool,
+        context: Option<String>,
+        uris: Rc<Vec<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (phone, folded, full_h) = (super::room::phone(), self.folded, header_h());
         self.sync_list(route, window, cx);
         let list = gpui::list(
             self.list_scroll.clone(),
@@ -752,7 +871,7 @@ impl Shell {
         .pb(px(floor()));
 
         let pills = all_files.then(|| div().flex_none().pb(px(8.)).child(self.files_pills(window, cx)));
-        let folding = gpui::SpringAnimation::new(super::library::PANEL_SPRING).to(px(if folded { FOLDED_H + 4. } else { HEADER_H + 20. }));
+        let folding = gpui::SpringAnimation::new(super::library::PANEL_SPRING).to(px(if folded { FOLDED_H + 4. } else { full_h + 20. }));
         div()
             .relative()
             .flex_1()
@@ -762,14 +881,14 @@ impl Shell {
             .px(px(page_x()))
             .pt(px(room_top()))
             .child(div().relative().flex_none().with_spring("page-fold", folding, move |el, h| {
-                let open = ((unpx(h) - FOLDED_H - 4.) / (HEADER_H + 16. - FOLDED_H)).clamp(0., 1.);
+                let open = ((unpx(h) - FOLDED_H - 4.) / (full_h + 16. - FOLDED_H)).clamp(0., 1.);
                 let window = div().absolute().left(px(-page_x())).right(px(-page_x())).top(px(-20.)).bottom(px(-16. * open)).px(px(page_x())).pt(px(20.)).overflow_hidden();
                 el.h(h.max(px(0.))).child(window.opacity(open * open).child(header)).children(bar.map(|bar| div().absolute().top_0().left_0().right_0().child(bar)))
             }))
             .children(pills)
-            .when(!phone, |d| d.child(columns))
+            .children(columns)
             .child(
-                div().debug_selector(|| "songs".into()).relative().flex_1().min_h_0().flex().flex_col().child(list).child(
+                div().debug_selector(|| "songs".into()).relative().flex_1().min_h_0().flex().flex_col().when(phone && theme::skin().glass, |d| theme::liquid(d, 22.).overflow_hidden()).child(list).child(
                     super::scroll::bar(self.list_scroll.clone(), self.bar_held.clone()).right(px(-18.)).top_0().bottom(px(floor())),
                 )
                 .child(self.to_top(cx)),
@@ -850,9 +969,14 @@ impl Shell {
             return self::page().child(label(err, 14., FontWeight::NORMAL, theme::text_2())).into_any_element();
         };
         let follow = self.save_button(page.header.uri.clone(), true, cx);
-        let play = self.play_button("artist-play", page.header.uri.clone(), String::new(), cx);
-        let actions = div().flex().items_center().gap(px(10.)).child(play).child(follow).into_any_element();
-        let mut body = self::page().child(self.header(&page.header, None, Some(actions), cx));
+        let actions = if super::room::phone() {
+            self.halves(page.header.uri.clone(), String::new(), false, cx)
+        } else {
+            let play = self.play_button("artist-play", page.header.uri.clone(), String::new(), cx);
+            div().flex().items_center().gap(px(10.)).child(play).into_any_element()
+        };
+        let actions = div().flex().items_center().gap(px(10.)).child(div().when(super::room::phone(), |d| d.flex_1()).child(actions)).child(follow).into_any_element();
+        let mut body = self::page().child(self.header(&page.header, None, Some(actions), Vec::new(), cx));
         let room = self.main_w - 2. * page_x();
         for (i, (title, cards)) in page.shelves.into_iter().enumerate() {
             let prefix = ["shelf-a", "shelf-b", "shelf-c", "shelf-d"].get(i).copied().unwrap_or("shelf-e");
@@ -869,7 +993,7 @@ impl Shell {
         let room = self.main_w - 2. * page_x();
         let mut body = page();
         if let Some(me) = &me {
-            body = body.child(self.header(&profile_header(me, playlists.len(), lib.as_ref()), None, None, cx));
+            body = body.child(self.header(&profile_header(me, playlists.len(), lib.as_ref()), None, None, Vec::new(), cx));
         }
         if let (None, Some(e)) = (&profile, error) {
             body = body.child(label(SharedString::from(e), 15., FontWeight::NORMAL, theme::text_2()));
@@ -943,7 +1067,8 @@ impl Shell {
         // A phone has little height to spare, so there the sign stands beside the words.
         let lay = move |card: gpui::Stateful<gpui::Div>| if phone { card.px(px(20.)).items_center().gap(px(16.)) } else { card.p(px(20.)).flex_col().justify_between() };
         let words = |title: &'static str, text: SharedString, name: gpui::Rgba, ink: gpui::Rgba| {
-            div().flex().flex_col().gap(px(2.)).child(label(title, 20., FontWeight::BOLD, name)).child(label(text, 14., FontWeight::NORMAL, ink))
+            let about = (!phone).then(|| label(text, 14., FontWeight::NORMAL, ink));
+            div().flex().flex_col().gap(px(2.)).child(label(title, 20., FontWeight::BOLD, name)).children(about)
         };
         let shine = |id: &'static str| super::motion::halo(id, theme::shine().opacity(0.07), theme::skin().card);
         let liked = lay(card("home-liked", 3., 200.))
@@ -953,7 +1078,7 @@ impl Shell {
             .child(icon("heart-fill", 26., theme::bright()))
             .child(words("Liked Songs", liked.map_or("Every song you like".into(), SharedString::from), theme::bright(), theme::bright()))
             .on_click(cx.listener(|this, _, _, cx| this.go(Route::Liked, cx)));
-        let signed_in = self.model.read(cx).signed_in();
+        let signed_in = self.model.read(cx).has_spotify();
         let own = engine::files::count(self.model.read(cx).files.list.len());
         let files = lay(card("home-files", 3., 200.))
             .cursor_pointer()
@@ -978,7 +1103,7 @@ impl Shell {
             .cursor_pointer()
             .bg(theme::line())
             .child(shine("home-drift"))
-            .child(icon("drift", 28., theme::accent()))
+            .child(icon("drift", 28., theme::text()))
             .child(words("Drift", self.model.read(cx).drift_words().into(), theme::text(), theme::soft()))
             .on_click(cx.listener(|this, _, _, cx| this.go(Route::Drift, cx)));
         div().flex().flex_wrap().gap(px(16.)).children(resume).children(signed_in.then_some(liked)).child(files).child(if signed_in { drift } else { join }).into_any_element()
@@ -1013,6 +1138,9 @@ impl Shell {
         let playlists: Vec<Card> = lib.iter().flat_map(|l| &l.playlists).take(12).cloned().collect();
         if !playlists.is_empty() {
             body = body.child(section("Your playlists")).child(self.card_grid("home-pl", playlists, room, cx));
+        }
+        if self.model.read(cx).signed_in() {
+            body = body.child(div().pt(px(16.)).flex().child(super::spotify_name("home-source")));
         }
         body.into_any_element()
     }

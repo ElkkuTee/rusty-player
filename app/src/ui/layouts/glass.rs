@@ -1,6 +1,7 @@
 //! Liquid glass: the look of version 2. A round rail, and a player that floats over the page.
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
 
+use super::super::hand::Dock;
 use super::super::library::drawer;
 use super::super::shell::{EDGE, GAP, LIB_W, RAIL_W, SIDE_W, Shell};
 use super::super::theme::Skin;
@@ -39,11 +40,15 @@ impl Layout for Glass {
         BarStyle::Pill
     }
 
+    fn dock(&self) -> Dock {
+        Dock::Pills
+    }
+
     fn arrange(&self, shell: &mut Shell, main: AnyElement, see: &See, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
         let shelf = shell.shelf(see.shelf, window, cx);
         let rail = see.menu.then(|| shell.rail(cx).into_any_element());
         let add_card = shell.add_card(window, cx).into_any_element();
-        let strip = shell.glass_strip(window, cx).into_any_element();
+        let strip = shell.glass_strip(see.menu, window, cx).into_any_element();
         let frame = self.frame(see);
         let wide = player_w(see.wide - frame.left);
         let player = see.player.then(|| {

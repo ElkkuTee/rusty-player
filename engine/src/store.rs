@@ -21,6 +21,8 @@ pub struct Prefs {
     pub close_to_tray: bool,
     pub notify_track_change: bool,
     pub autoplay_off: bool,
+    /// The person's own files fade into each other for so many seconds.
+    pub fade_seconds: u8,
     pub radio_asked: bool,
     pub hide_shortcuts: bool,
     pub zoom_pct: u16,
@@ -82,6 +84,7 @@ fn same_bands<'de, D: serde::Deserializer<'de>>(from: D) -> Result<[f32; BANDS.l
 }
 
 pub const ZOOMS: [u16; 3] = [90, 100, 115];
+pub const FADES: [u8; 4] = [0, 3, 6, 10];
 pub const CACHES: [u32; 3] = [1024, 2048, 5120];
 
 fn path() -> Option<PathBuf> {

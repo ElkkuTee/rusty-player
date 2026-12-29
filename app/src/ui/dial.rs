@@ -99,6 +99,38 @@ pub(super) fn sign(wide: f32, high: f32) -> AnyElement {
     .into_any_element()
 }
 
+/// What the page has room for. In a window that is always everything.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Fits {
+    dial: f32,
+    songs: usize,
+    slider: bool,
+}
+
+impl Fits {
+    fn now() -> Self {
+        let room = super::room::now();
+        if !room.phone {
+            return Self { dial: DIAL_H, songs: SONGS, slider: true };
+        }
+        Self::on_phone(room.tall - super::hand::now().frame.above - room.top - room.floor - 40.)
+    }
+
+    fn on_phone(tall: f32) -> Self {
+        // The name of the genre, the slider and the two buttons, with some air between them.
+        const WORDS: f32 = 66.;
+        const LOW: f32 = 110.;
+        const AIR: f32 = 36.;
+        const SONG: f32 = 64.;
+        let free = tall - WORDS - LOW - AIR - DIAL_H;
+        if free >= 0. {
+            return Self { dial: DIAL_H, songs: (free / SONG).min(4.) as usize, slider: true };
+        }
+        let dial = 96.;
+        Self { dial, songs: 0, slider: tall - WORDS - LOW - AIR - dial >= 0. }
+    }
+}
+
 impl Shell {
     /// Turns the dial. While Drift plays, the music follows it.
     fn tune(&mut self, stop: i64, cx: &mut Context<Self>) {
@@ -135,6 +167,7 @@ impl Shell {
 
     pub(super) fn drift_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let phone = super::room::phone();
+        let fits = Fits::now();
         let (dial, first, new) = {
             let m = self.model.read(cx);
             (m.dial(), (!self.tuner.ready).then(|| m.drift_start()), m.drift_new())
@@ -178,7 +211,7 @@ impl Shell {
             .debug_selector(|| "dial".into())
             .relative()
             .w(px(wide))
-            .h(px(DIAL_H))
+            .h(px(fits.dial))
             .flex_none()
             .cursor_pointer()
             .child(measure(&self.tuner.room))
@@ -191,7 +224,7 @@ impl Shell {
                 }),
             )
             .child(strip);
-        let songs = self.drift_next(cx);
+        let songs = self.drift_next(fits.songs, cx);
         let slider = div()
             .w(px(if phone { wide - 2. * super::room::page_x() } else { 260. }))
             .flex()
@@ -230,13 +263,16 @@ impl Shell {
                 })
             }))
         };
-        let buttons = div().flex().items_center().justify_center().gap(px(12.)).children(stay).child(go.debug_selector(|| "drift-go".into()));
+        let stay = stay.map(|el| if phone { el.flex_1().min_w_0().px(px(8.)).justify_center() } else { el });
+        // The one that people press most is wider under a thumb.
+        let go = div().when(phone && on, |d| d.flex_grow(1.5).flex_basis(px(0.)).min_w_0().flex().justify_center()).child(go.debug_selector(|| "drift-go".into()));
+        let buttons = div().flex().items_center().justify_center().gap(px(12.)).children(stay).child(go);
         let low = div()
             .px(px(super::room::page_x()))
             .flex()
             .gap(px(16.))
             .map(|d| if phone { d.flex_col() } else { d.items_end().justify_between() })
-            .child(slider)
+            .children(fits.slider.then_some(slider))
             .child(buttons);
         div()
             .debug_selector(|| "drift".into())
@@ -250,20 +286,23 @@ impl Shell {
             .justify_between()
             .child(head)
             .child(dial_view)
-            .child(songs)
+            .children(songs)
             .child(low)
             .into_any_element()
     }
 
     /// The next songs of this stop, beside each other.
-    fn drift_next(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn drift_next(&mut self, most: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if most == 0 {
+            return None;
+        }
         let room = self.main_w - 2. * super::room::page_x();
         let across = ((room / SONG_W) as usize).clamp(1, SONGS);
         let rows: Vec<_> = self.model.update(cx, |m, _| {
             if m.dial().is_none_or(|d| d.tuning) {
                 return Vec::new();
             }
-            m.next_up().iter().take(if super::room::phone() { 3 } else { across }).map(|q| (m.cover(q.item.cover("small")), q.item.name().to_owned(), q.item.artists())).collect()
+            m.next_up().iter().take(if super::room::phone() { most } else { across }).map(|q| (m.cover(q.item.cover("small")), q.item.name().to_owned(), q.item.artists())).collect()
         });
         let songs = rows.into_iter().enumerate().map(|(i, (cover, name, by))| {
             div()
@@ -292,13 +331,22 @@ impl Shell {
                     })
                 }))
         });
-        div().min_h(px(52.)).px(px(super::room::page_x() - 4.)).flex().flex_wrap().gap(px(12.)).children(songs).into_any_element()
+        Some(div().min_h(px(52.)).px(px(super::room::page_x() - 4.)).flex().flex_wrap().gap(px(12.)).children(songs).into_any_element())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_page_drops_what_is_needed_least() {
+        assert_eq!(Fits::on_phone(560.), Fits { dial: DIAL_H, songs: 3, slider: true });
+        assert_eq!(Fits::on_phone(900.).songs, 4);
+        assert_eq!(Fits::on_phone(360.), Fits { dial: DIAL_H, songs: 0, slider: true });
+        assert_eq!(Fits::on_phone(320.), Fits { dial: 96., songs: 0, slider: true });
+        assert_eq!(Fits::on_phone(260.), Fits { dial: 96., songs: 0, slider: false });
+    }
 
     #[test]
     fn the_dial_turns_the_short_way_around() {

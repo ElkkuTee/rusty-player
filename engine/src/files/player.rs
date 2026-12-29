@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::io::BufReader;
 use std::num::NonZero;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,32 @@ const LOOK: Duration = Duration::from_millis(250);
 /// A phone may sleep longer between two bites of sound.
 const CALM: rodio::cpal::BufferSize = rodio::cpal::BufferSize::Fixed(RATE as u32 / 10);
 const BARS_EVERY: usize = RATE / 60;
+/// How often the volume moves while one song fades into the next.
+const STEP: Duration = Duration::from_millis(30);
+
+static FADE: AtomicU8 = AtomicU8::new(0);
+
+/// For so many seconds the end of a song and the start of the next one sound together. 0 turns it off.
+pub fn fade(seconds: u8) {
+    FADE.store(seconds, Ordering::Relaxed);
+}
+
+/// Whether the next song should come in now. A short song would be nothing but fading, so it plays to its end.
+fn fades_now(at: Duration, long: Duration, fade: Duration) -> bool {
+    !fade.is_zero() && long >= fade * 4 && at < long && long - at <= fade
+}
+
+/// How loud the new and the old song are on the way. Together they sound equally loud all the time.
+fn levels(part: f32) -> (f32, f32) {
+    let turn = part.clamp(0., 1.) * std::f32::consts::FRAC_PI_2;
+    (turn.sin(), turn.cos())
+}
+
+/// The song that is on its way out.
+struct Leaving {
+    sound: rodio::Player,
+    long: Duration,
+}
 
 pub enum Order {
     Play { songs: Vec<Song>, first: String },
@@ -113,6 +140,7 @@ struct Deck {
     line: Line,
     out: Option<MixerDeviceSink>,
     sound: Option<rodio::Player>,
+    leaving: Option<Leaving>,
     /// Every song gets a number, so news about an earlier one changes nothing.
     turn: u64,
     quiet_since: Option<Instant>,
@@ -201,7 +229,7 @@ impl Deck {
         let song = self.line.now().cloned().context("Nothing to play")?;
         let source = open(&song)?;
         let sound = rodio::Player::connect_new(self.output()?.mixer());
-        sound.set_volume(gain(self.volume));
+        sound.set_volume(if self.leaving.is_some() { 0. } else { gain(self.volume) });
         if !self.playing {
             sound.pause();
         }
@@ -217,6 +245,11 @@ impl Deck {
 
     /// Plays the song the line points at. Songs that cannot be played are passed over, once around at most.
     fn start(&mut self) {
+        self.leaving = None;
+        self.begin();
+    }
+
+    fn begin(&mut self) {
         let mut first_trouble = None;
         for _ in 0..=SHOWN_NEXT {
             match self.load(Duration::ZERO) {
@@ -230,19 +263,54 @@ impl Deck {
                 }
             }
         }
+        if self.sound.is_none() {
+            self.leaving = None;
+        }
         if let Some(message) = first_trouble {
             self.send(Event::Error { message });
         }
         self.tell_state();
     }
 
+    /// Begins the next song while this one still plays, and turns one up and the other down.
+    fn blend(&mut self) {
+        let Some(sound) = &self.sound else { return };
+        if let Some(old) = &self.leaving {
+            let part = sound.get_pos().as_secs_f32() / old.long.as_secs_f32();
+            let (new, before) = levels(part);
+            sound.set_volume(gain(self.volume) * new);
+            old.sound.set_volume(gain(self.volume) * before);
+            if part >= 1. {
+                self.leaving = None;
+            }
+            return;
+        }
+        let fade = Duration::from_secs(FADE.load(Ordering::Relaxed).into());
+        let long = Duration::from_millis(self.line.now().map_or(0, |s| s.duration_ms));
+        if self.playing && fades_now(sound.get_pos(), long, fade) && self.line.goes_on() && self.line.next(true) {
+            self.leaving = self.sound.take().map(|sound| Leaving { sound, long: fade });
+            self.begin();
+        }
+    }
+
+    fn end_blend(&mut self) {
+        if self.leaving.take().is_some()
+            && let Some(sound) = &self.sound
+        {
+            sound.set_volume(gain(self.volume));
+        }
+    }
+
     fn stop(&mut self) {
-        (self.sound, self.playing) = (None, false);
+        (self.sound, self.leaving, self.playing) = (None, None, false);
         effects::show([0.; BARS]);
     }
 
     fn set_playing(&mut self, on: bool) {
         self.playing = on && self.line.now().is_some();
+        if let Some(old) = &self.leaving {
+            if self.playing { old.sound.play() } else { old.sound.pause() }
+        }
         match &self.sound {
             Some(sound) if self.playing => sound.play(),
             Some(sound) => {
@@ -281,6 +349,7 @@ impl Deck {
                 }
             }
             Command::Seek { position_ms } => {
+                self.end_blend();
                 if let Some(sound) = &self.sound {
                     let _ = sound.try_seek(Duration::from_millis(position_ms));
                 }
@@ -289,7 +358,7 @@ impl Deck {
             }
             Command::SetVolume { volume } => {
                 self.volume = volume;
-                if let Some(sound) = &self.sound {
+                if let Some(sound) = self.sound.as_ref().filter(|_| self.leaving.is_none()) {
                     sound.set_volume(gain(volume));
                 }
             }
@@ -334,7 +403,7 @@ impl Deck {
             // The headphones were pulled out or the speaker changed: go on from the same place on the new one.
             Order::Broken(turn) if turn <= self.turn && self.out.is_some() => {
                 let at = self.sound.as_ref().map(|s| s.get_pos()).unwrap_or_default();
-                (self.sound, self.out) = (None, None);
+                (self.sound, self.leaving, self.out) = (None, None, None);
                 if self.line.now().is_some() {
                     if let Err(e) = self.load(at) {
                         self.stop();
@@ -361,11 +430,13 @@ impl Deck {
 
     fn run(mut self, orders: Receiver<Order>) {
         loop {
-            match orders.recv_timeout(if self.out.is_some() { LOOK } else { Duration::from_secs(3600) }) {
+            let wait = if self.leaving.is_some() && self.playing { STEP } else if self.out.is_some() { LOOK } else { Duration::from_secs(3600) };
+            match orders.recv_timeout(wait) {
                 Ok(order) => self.take(order),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
+            self.blend();
             self.rest();
         }
     }
@@ -373,7 +444,7 @@ impl Deck {
 
 pub fn spawn(shelf: Shelf, volume: u8, tell: async_channel::Sender<Event>) -> Sender<Order> {
     let (send, orders) = channel();
-    let deck = Deck { line: Line::default(), out: None, sound: None, turn: 0, quiet_since: None, playing: false, volume, orders: send.clone(), shelf, tell };
+    let deck = Deck { line: Line::default(), out: None, sound: None, leaving: None, turn: 0, quiet_since: None, playing: false, volume, orders: send.clone(), shelf, tell };
     #[cfg(target_os = "android")]
     {
         let orders = send.clone();
@@ -411,6 +482,18 @@ mod tests {
     fn a_file_that_is_gone_says_so_by_name() {
         let song = Song { name: "Blue".into(), path: "nowhere.mp3".into(), ..Default::default() };
         assert_eq!(open(&song).err().unwrap().to_string(), "Blue is not where it was");
+    }
+
+    #[test]
+    fn a_song_fades_only_near_its_end_and_only_when_it_is_long_enough() {
+        let s = Duration::from_secs;
+        assert!(!fades_now(s(100), s(200), s(5)) && fades_now(s(196), s(200), s(5)));
+        assert!(!fades_now(s(199), s(200), s(0)), "it is off");
+        assert!(!fades_now(s(8), s(10), s(5)), "too short");
+        assert!(!fades_now(s(201), s(200), s(5)) && !fades_now(s(3), s(0), s(5)), "the length is not known");
+        assert_eq!((levels(0.), levels(2.).0), ((0., 1.), 1.));
+        let (new, old) = levels(0.5);
+        assert!((new * new + old * old - 1.).abs() < 0.001, "equally loud in the middle");
     }
 
     #[test]

@@ -75,7 +75,7 @@ pub async fn while_stopped<T>(ctl: &async_channel::Sender<Control>, work: impl F
 }
 
 pub fn data_dir() -> PathBuf {
-    let soloist = crate::system::data_root().unwrap_or_default().join("soloist");
+    let soloist = crate::system::login_root().unwrap_or_default().join("soloist");
     if cfg!(target_os = "windows") { soloist.join("data") } else { soloist }
 }
 

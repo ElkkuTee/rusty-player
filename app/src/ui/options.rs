@@ -8,7 +8,7 @@ use super::shell::Shell;
 use super::zoom::px;
 use engine::look::{Backdrop, Gap, MINI_SOLID, MiniStyle, POPUP_SECONDS, PopupStyle, Shuffle, Spacing, TEXT_SIZES};
 use engine::setup::Step;
-use engine::store::{CACHES, Prefs, ZOOMS};
+use engine::store::{CACHES, FADES, Prefs, ZOOMS};
 
 type Draw = fn(&mut Shell, &Prefs, &mut Context<Shell>) -> AnyElement;
 
@@ -129,6 +129,10 @@ pub(super) static ALL: &[Setting] = &[
     })
     .also("autoplay similar songs radio")
     .when(Model::signed_in),
+    control(Tab::Playing, "Fade between your files", |s, p, cx| s.pick_control("set-fade", picks(&FADES, p.fade_seconds, |v| if v == 0 { "Off".into() } else { format!("{v} s").into() }), |p, v| p.fade_seconds = v, cx))
+        .about("Spotify doesn't allow it for its songs")
+        .also("crossfade mix gapless")
+        .when(|m| !m.files.list.is_empty()),
     control(Tab::Playing, "DJ X from Spotify", |s, p, cx| s.switch_control("set-dj", p.dj_x, |p| p.dj_x = !p.dj_x, cx)).about("Shows it under Liked Songs").when(Model::signed_in),
     control(Tab::Mini, "Show above other windows", |s, p, cx| s.switch_control("set-overlay", p.overlay, |p| p.overlay = !p.overlay, cx)).also("overlay on top"),
     control(Tab::Mini, "Hide when a game or film fills the screen", |s, p, cx| s.switch_control("mini-games", !p.mini.over_games, |p| p.mini.over_games = !p.mini.over_games, cx)).also("overlay full screen fullscreen"),

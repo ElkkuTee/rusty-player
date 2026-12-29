@@ -16,7 +16,8 @@ impl PlayerBar {
         div()
             .id(("way", way as usize))
             .debug_selector(move || format!("way-{}", way as usize))
-            .min_h(px(if engine::mobile() { 52. } else { 44. }))
+            .min_h(px(if engine::mobile() { 60. } else { 44. }))
+            .py(px(7.))
             .px(px(12.))
             .flex()
             .items_center()
@@ -28,8 +29,8 @@ impl PlayerBar {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(label(way.name(), 14., FontWeight::SEMIBOLD, ink))
-                    .children(way.about().map(|about| label(about, 12., FontWeight::NORMAL, theme::text_2()))),
+                    .child(label(way.name(), if super::room::phone() { 15. } else { 14. }, FontWeight::SEMIBOLD, ink))
+                    .children(way.about().map(|about| label(about, if super::room::phone() { 13. } else { 12. }, FontWeight::NORMAL, theme::text_2()))),
             )
             .children(on.then(|| icon("check", 16., theme::accent())))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -43,6 +44,11 @@ impl PlayerBar {
             .into_any_element()
     }
 
+    pub(super) fn ways(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let now = self.model.read(cx).shuffle();
+        WAYS.map(|w| self.way(w, w == now, cx)).into()
+    }
+
     pub(super) fn shuffle_button(&self, wide: f32, id: &'static str, cx: &mut Context<Self>) -> gpui::Div {
         let (now, phone) = (self.model.read(cx).shuffle(), super::room::phone());
         let open = self.open == Some(Open::Shuffle);
@@ -51,7 +57,7 @@ impl PlayerBar {
             .debug_selector(move || id.into())
             .when(!open, |d| d.tooltip(super::tip(if now.mixes() { format!("Shuffle: {}", now.name()) } else { "Shuffle".into() })))
             .on_click(cx.listener(|this, e, _, cx| this.toggle_open(Open::Shuffle, e, cx)));
-        let card = open.then(|| {
+        let card = (open && !phone).then(|| {
             let card = theme::floating(div(), 20.)
                 .debug_selector(|| "ways".into())
                 .occlude()
@@ -59,10 +65,9 @@ impl PlayerBar {
                 .p(px(8.))
                 .flex()
                 .flex_col()
-                .children(WAYS.map(|w| self.way(w, w == now, cx)))
+                .children(self.ways(cx))
                 .on_mouse_down_out(cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| this.close_open(e.position, cx)));
-            let place = div().absolute().bottom(px(wide + 20.));
-            let place = if phone { place.left_0() } else { place.left(px(wide / 2. - 104.)) };
+            let place = div().absolute().bottom(px(wide + 20.)).left(px(wide / 2. - 104.));
             deferred(place.child(super::menu::reveal(card, "ways-in", 8.))).with_priority(1)
         });
         div().relative().flex_none().child(button).children(card)

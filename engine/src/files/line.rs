@@ -56,6 +56,11 @@ impl Line {
         true
     }
 
+    /// Whether another song follows by itself.
+    pub fn goes_on(&self) -> bool {
+        self.repeat != Repeat::Track && (!self.asked.is_empty() || self.at + 1 < self.songs.len() || self.repeat == Repeat::Context && !self.songs.is_empty())
+    }
+
     /// Back to the start of the song, or to the one before when it only just began.
     pub fn back(&mut self, position_ms: f64) {
         if self.extra.take().is_some() || position_ms > BACK_WITHIN_MS {
@@ -114,6 +119,19 @@ mod tests {
         l.repeat = Repeat::Context;
         assert!(l.next(true));
         assert_eq!(now(&l), "a");
+    }
+
+    #[test]
+    fn the_last_song_has_nothing_after_it_unless_something_repeats() {
+        let mut l = line("a b", "b");
+        assert!(!l.goes_on());
+        l.repeat = Repeat::Context;
+        assert!(l.goes_on());
+        l.repeat = Repeat::Track;
+        l.ask(song("x"));
+        assert!(!l.goes_on(), "one song plays again and again");
+        l.repeat = Repeat::Off;
+        assert!(l.goes_on(), "someone asked for a song");
     }
 
     #[test]
