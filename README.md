@@ -22,8 +22,11 @@ If you don't have Spotify you can just continue without signing in and play your
 ## What's in it
 
 * Your Spotify library, search, lyrics, podcasts, Jams and etc.
+* Five layouts: Calm, Library, Stage, Liquid glass and Tiles.
+* A shuffle that goes through your whole list.
+* Drift, which plays a few songs of one genre and then moves on to the next one.
 * Your own music files like MP3, FLAC, M4A, OGG and WAV. These work offline too.
-* Nine themes and moving backgrounds, and you can use your own pictures and fonts.
+* Eight themes and moving backgrounds, and you can use your own pictures and fonts.
 * An equalizer, a sleep timer and tools for your playlists.
 * A mini player and keybinds that work everywhere, but only on Windows.
 * On Android it can find the music on your phone, and there's a battery saver and full screen too.
@@ -38,7 +41,7 @@ You only need to do this once because the app tells you when there's a new versi
 
 ## How to remove it
 
-**Windows:** Click **Delete everything** in **Settings > Connection** and close the app. Then delete `Rusty-Player.exe` and the folder `%LOCALAPPDATA%\Rusty Player`.
+**Windows:** Click **Delete everything** in **Settings > Account** and close the app. Then delete `Rusty-Player.exe` and the folder `%LOCALAPPDATA%\Rusty Player`.
 
 **Android:** Uninstall it like any other app.
 
@@ -48,7 +51,7 @@ You only need to do this once because the app tells you when there's a new versi
 * On Android they play through Spotify's own web player, which runs hidden inside the app. You don't need the normal Spotify app.
 * You can't download Spotify songs for offline here, because Spotify only allows that in their own app.
 * Jams and similar songs use parts of Spotify that aren't really made for other apps, so they might stop working one day.
-* There's no tracking. The app only talks to Spotify, GitHub for updates and LRCLIB for lyrics. You can read more in [Privacy](docs/privacy.md).
+* There's no tracking. The app only talks to Spotify, GitHub for updates, LRCLIB for lyrics and my feedback inbox if you send me something. You can read more in [Privacy](docs/privacy.md).
 
 ## Code signing policy
 

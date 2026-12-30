@@ -5,23 +5,29 @@
 
 If you already have the app, it updates itself.
 
-## What's new in 2.1.0
+## What's new in 3.0
 
-* An arrow takes you back to the top of a long song list. Scroll or click to stop it on the way.
+The whole app has a new design, but your old look is still there. If you update, you keep the look, settings and sign-in you had.
 
-On Android:
+* There are five layouts in **Settings > Look**: Calm, Library, Stage, Liquid glass and Tiles. Liquid glass is the one you know from before.
+* Shuffle goes through your whole list now, so it doesn't play the same few songs again and again. You can pick Fresh, Random or Rediscover.
+* Drift is new. It plays a few songs of one genre and then moves on to the next one, and you turn a dial to pick where it goes.
+* Settings are in one list with a search.
+* Getting started with Spotify takes fewer steps.
+* You can invite up to 5 friends in **Settings > Account**, and then they don't need to make their own developer app. On Windows they still need their own player key. This is brand new, so tell me if it doesn't work.
+* You can turn on Spotify's own DJ X in **Settings > Playing**. It has a button that switches the genre. I haven't tried it on phones yet, so it might not work there.
+* Your own files can fade into each other.
+* You can send me feedback right from the app.
 
-* The app plays Spotify songs by itself now, so you don't need the normal Spotify app anymore.
-* You have to click **Allow** once more, because playing songs needs a new permission.
-* Songs start and skip faster.
-* Spotify songs show their cover on the lock screen.
-* When a list ends, more songs by the same artist come after it.
-* Buttons and songs light up only while your finger is on them, and not while you scroll.
-* A tap on a list that is still moving only stops it.
-* The keyboard doesn't cover what you type anymore, and Back only closes it.
-* Hold a word to select it, and copy or paste it.
-* Settings > Connection shows how the player is really doing.
-* The queue shows what comes next.
+On Windows:
+
+* Press Ctrl+K to find songs, pages and settings.
+* The mini player has eight ready places and five shapes. It can also hide when a game or film fills the screen.
+
+These changed because of Spotify's design rules:
+
+* The blurred cover isn't a background anymore. You get a gradient with the colour of the cover instead.
+* The mini player doesn't have buttons on top of the cover anymore.
 
 ## Good to know
 
