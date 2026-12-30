@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use serde_json::json;
 
-/// Where feedback goes. Without an address the app shows no feedback button, so no release can have one that leads nowhere.
-const ADDRESS: Option<&str> = None;
+/// Where feedback goes: the server in `inbox/`. Without an address the app shows no feedback button, so no release can have one
+/// that leads nowhere.
+const ADDRESS: Option<&str> = Some("https://rusty-player-feedback.elkkut.workers.dev/feedback");
 pub const MOST_LETTERS: usize = 1000;
 const PAUSE_MS: f64 = 60. * 60. * 1000.;
 /// The server takes one message a minute from everybody together. The app waits that long by itself.
