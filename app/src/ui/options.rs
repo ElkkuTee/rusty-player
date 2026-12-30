@@ -159,6 +159,7 @@ pub(super) static ALL: &[Setting] = &[
     control(Tab::Computer, "Find music on this phone", |s, p, cx| s.find_music_control(p, cx)).also("files").when(on_a_phone),
     control(Tab::Computer, "Update by itself", |s, p, cx| s.switch_control("set-auto-update", p.auto_update, |p| p.auto_update = !p.auto_update, cx)).also("automatic updates"),
     control(Tab::Computer, "Version", |s, _, cx| s.update_control(cx)).also("update check new"),
+    control(Tab::Computer, "Feedback", |s, _, cx| s.act_control("set-feedback", "Write", Shell::open_feedback, cx)).also("bug idea problem report contact").when(|m| on_a_phone(m) && Shell::takes_feedback()),
     control(Tab::Computer, "Audio cache", |s, p, cx| s.pick_control("set-cache", picks(&CACHES, p.cache(), |v| format!("{} GB", v / 1024).into()), |p, v| p.cache_mb = v, cx)).also("storage space").rare().when(on_a_computer),
     control(Tab::Computer, "Added songs", |s, _, cx| s.songs_size(cx)).also("storage space files").rare().when(on_a_phone),
     control(Tab::Computer, "Saved covers", |s, _, cx| s.covers_control(cx)).also("storage space clear cache").rare().when(on_a_phone),

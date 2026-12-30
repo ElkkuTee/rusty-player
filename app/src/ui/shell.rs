@@ -179,6 +179,7 @@ pub struct Shell {
     pub(super) dialog_seq: u64,
     pub(super) edit_name: Entity<TextInput>,
     pub(super) edit_desc: Entity<TextInput>,
+    pub(super) feedback: Entity<TextInput>,
     pub(super) lib_search: Entity<TextInput>,
     pub(super) add_search: Entity<TextInput>,
     lib_for_add: bool,
@@ -337,6 +338,7 @@ impl Shell {
             if let Some(r) = model.update(cx, |m, _| m.go_to.take()) {
                 this.go(r, cx);
             }
+            this.tell_feedback(cx);
             this.match_look(cx);
             cx.notify();
         })
@@ -362,6 +364,12 @@ impl Shell {
             })
             .detach();
         }
+        let feedback = cx.new(|cx| TextInput::new("What do you like, and what should be better?", cx).many_lines().most(engine::feedback::MOST_LETTERS));
+        cx.subscribe(&feedback, |this, _, ev: &InputEvent, cx| match ev {
+            InputEvent::Changed(text) => this.feedback_typed(text.clone(), cx),
+            InputEvent::Submit(_) => this.send_feedback(cx),
+        })
+        .detach();
         cx.subscribe(&search, |this, _, ev: &InputEvent, cx| match ev {
             InputEvent::Changed(q) => this.on_search(q.clone(), false, cx),
             InputEvent::Submit(q) => this.on_search(q.clone(), true, cx),
@@ -417,6 +425,7 @@ impl Shell {
             dialog_seq: 0,
             edit_name,
             edit_desc,
+            feedback,
             lib_search,
             add_search,
             lib_for_add: false,
@@ -734,6 +743,7 @@ impl Shell {
             .child(div().flex_1())
             .children(update)
             .when(!engine::mobile(), |d| d.child(self.mini_button(cx)))
+            .children(Self::feedback_button(cx))
             .children(self.window_buttons(window))
     }
 

@@ -222,10 +222,17 @@ impl Shell {
             .into_any_element()
     }
 
+    /// Belongs right before the buttons of the window.
+    pub(crate) fn feedback_button(cx: &mut Context<Self>) -> Option<AnyElement> {
+        let button = || Self::top_button("top-feedback", "feedback", "Send feedback", false).on_click(cx.listener(|this, _, window, cx| this.open_feedback(window, cx)));
+        (!engine::mobile() && Self::takes_feedback()).then(|| button().into_any_element())
+    }
+
     pub(crate) fn window_buttons(&self, window: &Window) -> Option<gpui::Div> {
         let control = |id: &'static str, name: &str, area: WindowControlArea, over: gpui::Rgba| {
             div()
                 .id(id)
+                .debug_selector(move || id.into())
                 .relative()
                 .child(motion::halo(id, over, 12.))
                 .w(px(40.))
@@ -279,7 +286,7 @@ impl Shell {
                     .pr(px(12.))
                     .child(side().child(logo).child(div().pl(px(24.)).children(arrows)))
                     .children(finds.then(|| self.search_button(cx)))
-                    .child(side().justify_end().child(ends.children(mini).children(self.window_buttons(window))))
+                    .child(side().justify_end().child(ends.children(mini).children(Self::feedback_button(cx)).children(self.window_buttons(window))))
                     .into_any_element()
             }
             Middle::Tabs(spots, song_w) => {
@@ -292,7 +299,7 @@ impl Shell {
                     Self::top_button("edit-blocks", "grid", "Move the blocks", self.moving_blocks).on_click(cx.listener(|this, _, _, cx| this.move_blocks(cx)))
                 });
                 let find = (see.menu && !signing).then(|| Self::top_button("top-search", "search", "Search", false).on_click(cx.listener(|this, _, window, cx| this.open_quick(window, cx))));
-                let ends = ends.children(blocks).children(find).children(mini).children(self.window_buttons(window));
+                let ends = ends.children(blocks).children(find).children(mini).children(Self::feedback_button(cx)).children(self.window_buttons(window));
                 if song_w > 0. {
                     let full = Self::top_button("song-full", "full", "Only the song", false).on_click(cx.listener(|this, _, window, cx| this.show_alone(true, false, window, cx)));
                     let song = row().left_0().w(px(song_w)).pr(px(20.)).justify_between().child(logo).child(full);

@@ -4,6 +4,7 @@ pub mod backend;
 pub mod cache;
 pub mod drift;
 pub mod effects;
+pub mod feedback;
 pub mod files;
 pub mod http;
 #[expect(dead_code)]

@@ -1705,3 +1705,113 @@ fn a_phone_shows_that_the_music_stopped(cx: &mut TestAppContext) {
     let (plays, at) = heard(cx);
     assert!(!plays && (29_000. ..40_000.).contains(&at), "it stopped where it was: {plays} {at}");
 }
+
+fn sent_feedback(asked: &Asked) -> Vec<String> {
+    std::iter::from_fn(|| asked.try_recv().ok()).filter_map(|r| if let Request::Feedback(text) = r { Some(text) } else { None }).collect()
+}
+
+#[gpui::test]
+fn the_feedback_button_sits_between_the_mini_player_and_the_window_buttons(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    for layout in Layout::ALL {
+        let (shell, _, cx) = open(cx, (Route::Home, Tab::Look), false, false, (1100., 720.));
+        shell.update(cx, |s, cx| {
+            s.model.update(cx, |m, _| m.prefs.look.layout = *layout);
+            s.match_look(cx);
+        });
+        redraw(cx);
+        let [mini, feedback, smaller] = ["top-overlay", "top-feedback", "win-min"].map(|name| place(cx, name).unwrap_or_else(|| panic!("{layout:?}: no {name}")));
+        assert!(mini.right() <= feedback.left() && feedback.right() <= smaller.left(), "{layout:?}: {mini:?} {feedback:?} {smaller:?}");
+        press("top-feedback", cx);
+        let card = place(cx, "dialog-card").unwrap_or_else(|| panic!("{layout:?}: no box"));
+        assert!(card.top() > px(0.) && card.bottom() < px(720.), "{layout:?}: {card:?}");
+    }
+}
+
+#[gpui::test]
+fn feedback_is_written_over_several_lines_and_sent_once_an_hour(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        super::text_input::bind_keys(cx);
+    });
+    let (shell, asked, cx) = open(cx, (Route::Home, Tab::Look), false, false, (1100., 720.));
+    press("top-feedback", cx);
+    press("d-send", cx);
+    assert!(sent_feedback(&asked).is_empty(), "there is nothing to send yet");
+    press("feedback-text", cx);
+    cx.simulate_input("More moons");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("and owls");
+    let text = |cx: &mut VisualTestContext| shell.read_with(cx, |s, cx| s.feedback.read(cx).text().to_owned());
+    assert_eq!(text(cx), "More moons\nand owls");
+    redraw(cx);
+    cx.simulate_keystrokes("home");
+    cx.simulate_input("big ");
+    redraw(cx);
+    cx.simulate_keystrokes("up home");
+    cx.simulate_input("Hi. ");
+    assert_eq!(text(cx), "Hi. More moons\nbig and owls", "the keys work row by row");
+
+    shell.update(cx, |s, cx| s.close_dialog(cx));
+    redraw(cx);
+    press("top-feedback", cx);
+    assert_eq!(text(cx), "Hi. More moons\nbig and owls", "closing the box keeps the text");
+    press("d-send", cx);
+    assert_eq!(sent_feedback(&asked), ["Hi. More moons\nbig and owls"]);
+    assert!(place(cx, "feedback-text").is_none() && place(cx, "d-send").is_none(), "it is on its way");
+
+    hear(&shell, Msg::FeedbackSent(Err(engine::feedback::Refused::Failed)), cx);
+    assert!(place(cx, "feedback-refused").is_some());
+    assert_eq!(text(cx), "Hi. More moons\nbig and owls", "nothing is lost");
+    press("d-send", cx);
+    assert_eq!(sent_feedback(&asked).len(), 1);
+    hear(&shell, Msg::FeedbackSent(Ok(())), cx);
+    assert!(place(cx, "feedback-thanks").is_some());
+    let notice = shell.read_with(cx, |s, cx| s.model.read(cx).notice.clone());
+    assert_eq!(notice, None, "the box says it already");
+
+    shell.update(cx, |s, cx| s.close_dialog(cx));
+    redraw(cx);
+    press("top-feedback", cx);
+    assert!(place(cx, "feedback-thanks").is_some() && place(cx, "d-send").is_none(), "an hour has to pass first");
+    shell.update(cx, |s, cx| {
+        s.close_dialog(cx);
+        s.model.update(cx, |m, _| m.prefs.feedback_at -= 60. * 60. * 1000.);
+    });
+    redraw(cx);
+    press("top-feedback", cx);
+    assert!(place(cx, "d-send").is_some());
+    assert_eq!(text(cx), "", "the old text is gone");
+}
+
+#[gpui::test]
+fn someone_who_closed_the_feedback_hears_how_it_went(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (shell, asked, cx) = open(cx, (Route::Home, Tab::Look), false, false, (1100., 720.));
+    press("top-feedback", cx);
+    cx.simulate_input(&"a".repeat(engine::feedback::MOST_LETTERS + 50));
+    redraw(cx);
+    press("d-send", cx);
+    assert_eq!(sent_feedback(&asked)[0].len(), engine::feedback::MOST_LETTERS);
+    shell.update(cx, |s, cx| s.close_dialog(cx));
+    hear(&shell, Msg::FeedbackSent(Ok(())), cx);
+    let notice = shell.read_with(cx, |s, cx| s.model.read(cx).notice.clone());
+    assert_eq!(notice.as_deref(), Some("Thanks! Your feedback is sent"));
+}
+
+#[gpui::test]
+fn feedback_on_a_phone_opens_from_the_settings_and_stays_above_the_keyboard(cx: &mut TestAppContext) {
+    const KEYS: f32 = 320.;
+    cx.update(|cx| cx.set_reduce_motion(true));
+    engine::PRETEND.set(Some((411., 891.)));
+    let (_, _, cx) = open(cx, (Route::Settings, Tab::Computer), false, false, (411., 891.));
+    assert!(place(cx, "top-feedback").is_none());
+    press("set-feedback", cx);
+    press("feedback-text", cx);
+    super::room::KEYS.set(KEYS);
+    redraw(cx);
+    let (card, send) = (place(cx, "dialog-card").expect("no box"), place(cx, "d-send").expect("no button"));
+    assert!(card.top() >= px(0.) && card.bottom() <= px(891. - KEYS), "{card:?}");
+    assert!(send.bottom() <= card.bottom() && send.size.height >= px(44.), "{send:?} in {card:?}");
+    super::room::KEYS.set(0.);
+}

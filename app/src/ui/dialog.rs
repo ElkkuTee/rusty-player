@@ -25,6 +25,7 @@ pub(super) enum Dialog {
     Remove { count: usize },
     Keys,
     Forget,
+    Feedback,
 }
 
 pub(super) fn changes(old_name: &str, old_desc: &str, name: &str, desc: &str) -> Option<PlaylistChanges> {
@@ -41,7 +42,7 @@ pub(super) fn changes(old_name: &str, old_desc: &str, name: &str, desc: &str) ->
 pub(super) fn button(id: &'static str, text: &str, primary: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .h(px(40.))
+        .h(px(if engine::mobile() { 44. } else { 40. }))
         .px(px(20.))
         .flex()
         .items_center()
@@ -174,6 +175,7 @@ impl Shell {
                         .child(button("d-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx))))
                         .child(button("d-save", "Save", true).on_click(cx.listener(|this, _, _, cx| this.save_dialog(cx)))),
                 ),
+            Dialog::Feedback => self.feedback_card(card, window, cx),
             Dialog::Keys => card.child(label("Keyboard shortcuts", 22., FontWeight::BOLD, theme::text())).child(super::keys::list()),
             Dialog::Forget => card
                 .child(label("Delete everything?", 22., FontWeight::BOLD, theme::text()))

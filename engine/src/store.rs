@@ -62,6 +62,9 @@ pub struct Prefs {
     pub tiles: Vec<u8>,
     /// The list of the next songs is put away in a layout that keeps it open.
     pub next_away: bool,
+    /// When feedback was sent last, and what was written but not sent yet.
+    pub feedback_at: f64,
+    pub feedback_draft: String,
     #[serde(deserialize_with = "or_usual")]
     pub look: Look,
     #[serde(deserialize_with = "or_usual")]

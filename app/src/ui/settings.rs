@@ -81,6 +81,7 @@ impl Tab {
             Tab::Mini => "Place and shape",
             Tab::Popups => "Place and time",
             Tab::Keys => "Keys for everything",
+            Tab::Computer if engine::feedback::is_open() => "Power, updates, feedback",
             Tab::Computer => "Power, screen, updates",
             Tab::Account => "Spotify, invite a friend",
         }

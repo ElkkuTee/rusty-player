@@ -75,6 +75,7 @@ pub enum Request {
     ForgetEverything,
     CheckUpdate,
     GetUpdate(crate::update::Found),
+    Feedback(String),
 }
 
 /// How the player on Android is doing.
@@ -141,6 +142,7 @@ pub enum Msg {
     UpdateChecked(Result<Option<crate::update::Found>, String>),
     UpdateProgress(f32),
     UpdateInstalled(Result<(), String>),
+    FeedbackSent(Result<(), crate::feedback::Refused>),
 }
 
 pub struct Backend {
@@ -246,6 +248,12 @@ async fn serve(requests: async_channel::Receiver<Request>, out: async_channel::S
                 let (http, out) = (http.clone(), out.clone());
                 tokio::spawn(async move {
                     let _ = out.send(Msg::UpdateChecked(crate::update::check(&http).await.map_err(|e| e.to_string()))).await;
+                });
+            }
+            Request::Feedback(text) => {
+                let (http, out) = (http.clone(), out.clone());
+                tokio::spawn(async move {
+                    let _ = out.send(Msg::FeedbackSent(crate::feedback::send(&http, &text).await)).await;
                 });
             }
             Request::GetUpdate(found) => {

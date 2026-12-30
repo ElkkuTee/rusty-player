@@ -599,7 +599,7 @@ impl Shell {
         self.edit_setup(cx, Model::forget_everything);
         self.settings_replaced(cx);
         self.lib_open = false;
-        for input in [&self.search, &self.lib_search, &self.inputs.client_id, &self.inputs.key] {
+        for input in [&self.search, &self.lib_search, &self.inputs.client_id, &self.inputs.key, &self.feedback] {
             input.update(cx, |i, cx| i.set_text("", cx));
         }
     }

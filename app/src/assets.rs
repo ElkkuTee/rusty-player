@@ -70,6 +70,7 @@ assets!(
     "icons/invite.svg" => "icons/invite.svg",
     "icons/leave.svg" => "icons/leave.svg",
     "icons/external.svg" => "icons/external.svg",
+    "icons/feedback.svg" => "icons/feedback.svg",
     "icons/like.svg" => "spotify/like-icon-like.svg",
     "icons/liked.svg" => "spotify/like-icon-liked.svg",
     "brand/logo.png" => "logo.png",

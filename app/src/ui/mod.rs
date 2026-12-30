@@ -46,12 +46,14 @@ mod layouts;
 mod player_looks;
 mod quick;
 mod equalizer;
+mod feedback;
 mod device;
 mod files;
 mod hand;
 mod phone;
 mod sheets;
 mod room;
+mod rows;
 mod touch;
 mod ways;
 mod welcome;
@@ -196,6 +198,9 @@ pub struct Model {
     popup: popup::Waiting,
     sleep: Option<sleep::Sleep>,
     update: update::State,
+    feedback: feedback::State,
+    /// How the feedback went, until someone was told.
+    feedback_news: Option<&'static str>,
     pub remote: Option<Remote>,
     pub devices: Vec<Device>,
     pub devices_error: Option<String>,
@@ -291,6 +296,8 @@ impl Model {
             popup: Default::default(),
             sleep: None,
             update: Default::default(),
+            feedback: Default::default(),
+            feedback_news: None,
             remote: None,
             devices: Vec::new(),
             devices_error: None,
@@ -1157,6 +1164,7 @@ impl Model {
             Msg::Search(q, r) => self.search = Some((q, r)),
             Msg::Notice(text) => self.show_notice(text, cx),
             Msg::ListEnded(song) => self.list_ended(song, cx),
+            Msg::FeedbackSent(answer) => self.feedback_sent(answer),
             Msg::MoreSongs(after, uris) => self.more_arrived(after, uris, cx),
             msg @ (Msg::UpdateChecked(_) | Msg::UpdateProgress(_) | Msg::UpdateInstalled(_)) => self.update_message(msg, cx),
             msg @ (Msg::Met(_) | Msg::InstallProgress(_) | Msg::PlayerInstalled(_) | Msg::KeySaved(_) | Msg::Forgotten(_)) => {
