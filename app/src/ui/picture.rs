@@ -44,6 +44,12 @@ fn fit(picture: &RgbaImage, width: u32, height: u32, filter: FilterType) -> Rgba
     if (cut.width(), cut.height()) == (width, height) { cut } else { imageops::resize(&cut, width, height, filter) }
 }
 
+/// The size of the window, or less when the picture itself has less to show. Drawing stretches it then.
+fn enough(picture: &RgbaImage, width: u32, height: u32) -> (u32, u32) {
+    let least = (picture.width() as f32 / width as f32).max(picture.height() as f32 / height as f32).min(1.);
+    (((width as f32 * least) as u32).max(8), ((height as f32 * least) as u32).max(8))
+}
+
 fn finish(mut sheet: RgbaImage) -> RgbaImage {
     for p in sheet.pixels_mut() {
         p.0.swap(0, 2);
@@ -54,6 +60,10 @@ fn finish(mut sheet: RgbaImage) -> RgbaImage {
 
 fn blurred(sheet: RgbaImage, blur: f32) -> RgbaImage {
     if blur < 0.5 { sheet } else { imageops::fast_blur(&sheet, blur) }
+}
+
+fn ready(picture: &RgbaImage, (w, h): (u32, u32), width: u32, blur: f32) -> RgbaImage {
+    finish(blurred(fit(picture, w, h, FilterType::Triangle), blur * w as f32 / width as f32))
 }
 
 fn animation(bytes: &[u8]) -> Option<image::Frames<'_>> {
@@ -84,11 +94,8 @@ fn film(bytes: &[u8], width: u32, height: u32, blur: f32, most: usize) -> Option
         let (part, whole) = frame.delay().numer_denom_ms();
         let wait = part as f32 / whole.max(1) as f32 / 1000.;
         let picture = frame.into_buffer();
-        let (w, h) = *size.get_or_insert_with(|| {
-            let least = (picture.width() as f32 / width as f32).max(picture.height() as f32 / height as f32).min(1.);
-            (((width as f32 * least) as u32).max(8), ((height as f32 * least) as u32).max(8))
-        });
-        sheets.push(finish(blurred(fit(&picture, w, h, FilterType::Triangle), blur * w as f32 / width as f32)));
+        let (w, h) = *size.get_or_insert_with(|| enough(&picture, width, height));
+        sheets.push(ready(&picture, (w, h), width, blur));
         end += if wait < LEAST_DELAY { USUAL_DELAY } else { wait };
         ends.push(end);
         if weight(&sheets) > most {
@@ -111,10 +118,14 @@ fn upright(bytes: &[u8]) -> Option<DynamicImage> {
     Some(picture)
 }
 
-pub(super) fn load(source: &Source, width: u32, height: u32) -> Loaded {
+/// A picture that stands still needs only its first frame, however many it has.
+pub(super) fn load(source: &Source, width: u32, height: u32, moving: bool) -> Loaded {
     let Ok(bytes) = std::fs::read(&source.path) else { return Loaded::Nothing };
-    let still = || upright(&bytes).map(|p| Loaded::Still(finish(blurred(fit(&p.to_rgba8(), width, height, FilterType::Triangle), source.blur))));
-    film(&bytes, width, height, source.blur, MOST_BYTES).or_else(still).unwrap_or(Loaded::Nothing)
+    let still = || {
+        let picture = upright(&bytes)?.into_rgba8();
+        Some(Loaded::Still(ready(&picture, enough(&picture, width, height), width, source.blur)))
+    };
+    moving.then(|| film(&bytes, width, height, source.blur, MOST_BYTES)).flatten().or_else(still).unwrap_or(Loaded::Nothing)
 }
 
 #[cfg(test)]
@@ -148,7 +159,7 @@ mod tests {
     #[test]
     fn a_picture_fills_the_window_without_stretching() {
         let source = saved("still", &png(400, 100));
-        let Loaded::Still(sheet) = load(&source, 100, 100) else { panic!("not a still picture") };
+        let Loaded::Still(sheet) = load(&source, 100, 100, true) else { panic!("not a still picture") };
         assert_eq!((sheet.width(), sheet.height()), (100, 100));
         assert_eq!((sheet.get_pixel(2, 50).0, sheet.get_pixel(97, 50).0), ([0, 0, 255, 255], [255, 0, 0, 255]), "blue comes first");
         assert!(can_open(&png(4, 4)) && !can_open(b"nothing to see") && !moves(&png(4, 4)));
@@ -158,9 +169,17 @@ mod tests {
     fn a_gif_plays_at_its_own_speed() {
         let bytes = gif(4, 64, 40);
         assert!(moves(&bytes) && can_open(&bytes) && !moves(&gif(1, 8, 8)));
-        let Loaded::Frames(sheets, ends) = load(&saved("film", &bytes), 320, 200) else { panic!("not a film") };
+        let Loaded::Frames(sheets, ends) = load(&saved("film", &bytes), 320, 200, true) else { panic!("not a film") };
         assert_eq!((sheets.len(), sheets[0].width(), sheets[0].height()), (4, 64, 40), "never larger than it was");
         assert!((ends[3] - 0.2).abs() < 0.01, "{ends:?}");
+    }
+
+    #[test]
+    fn a_gif_that_stands_still_is_only_its_first_frame() {
+        let Loaded::Still(sheet) = load(&saved("still-film", &gif(4, 64, 40)), 320, 200, false) else { panic!("it has frames") };
+        assert_eq!(sheet.dimensions(), (64, 40));
+        let [blue, _, red, _] = sheet.get_pixel(30, 20).0;
+        assert!(blue > 190 && red < 10, "the first frame has no red: {:?}", sheet.get_pixel(30, 20));
     }
 
     #[test]
@@ -173,7 +192,7 @@ mod tests {
 
     #[test]
     fn a_missing_or_broken_picture_is_nothing() {
-        assert!(matches!(load(&Source::file("nowhere".into(), 1, 0.), 50, 50), Loaded::Nothing));
-        assert!(matches!(load(&saved("broken", b"GIF89a but no"), 50, 50), Loaded::Nothing));
+        assert!(matches!(load(&Source::file("nowhere".into(), 1, 0.), 50, 50, true), Loaded::Nothing));
+        assert!(matches!(load(&saved("broken", b"GIF89a but no"), 50, 50, true), Loaded::Nothing));
     }
 }

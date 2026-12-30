@@ -488,7 +488,7 @@ impl Shell {
             tile(("layout", i), k.name(), look.layout == k, grid.wide, tall, layout_face(k)).on_click(cx.listener(move |this, _, _, cx| this.pick_layout(k, cx))).into_any_element()
         });
         let shapes = part("Layout", grid.show(shapes));
-        let grid = Grid::new(room, if super::room::phone() { 140. } else { 130. });
+        let grid = Grid::new(room, if super::room::phone() { 78. } else { 130. });
         let colours = Theme::ALL.iter().enumerate().map(|(i, &t)| {
             tile(("theme", i), t.name(), look.theme == t, grid.wide, THEME_H + 10., swatch(t)).on_click(cx.listener(move |this, _, _, cx| this.change_look(|l| l.theme = t, cx))).into_any_element()
         });

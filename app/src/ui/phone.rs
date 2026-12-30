@@ -223,7 +223,7 @@ impl Shell {
                 let big = (hand.song == Song::Big).then(|| div().absolute().left(px(left)).right(px(right)).top(px(above)).h(px(lip - above)).child(song().h_full()));
                 // A search keeps the song small, so there is nothing to choose there.
                 let choice = shown && room.keys == 0. && !matches!(self.model.read(cx).history.current(), Route::Search(_));
-                let handle = choice.then(|| self.handle(hand.song == Song::Big, lip, cx));
+                let handle = choice.then(|| self.handle(lip, cx));
                 screen.children(under).child(page).children(big).children(small).children(handle).child(div().absolute().left_0().right_0().bottom_0().pl(px(left)).pr(px(right)).child(bar)).children(toast)
             }
             Dock::Pills | Dock::Blocks => {
@@ -235,7 +235,7 @@ impl Shell {
     }
 
     /// Makes the song above the page small, or big again.
-    fn handle(&self, big: bool, at: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    fn handle(&self, at: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let held = div()
             .id("song-size")
             .debug_selector(|| "song-size".into())
@@ -541,7 +541,7 @@ impl PlayerBar {
             .flex_col()
             .justify_between()
             .child(Self::opens("song-cover", div(), cx).flex().justify_center().child(song.cover))
-            .child(div().w_full().flex().items_center().child(Self::two_lines(song.title, song.by, 17., 13.).flex_1()).children(self.heart(cx)))
+            .child(div().w_full().flex().items_center().child(Self::two_lines(song.title, song.by, 17., 13.).flex_1()).children(self.heart(cx)).children(self.source(cx)))
             .child(self.seek(cx))
             .child(self.song_buttons(56., wide >= 256., cx))
             .into_any_element()

@@ -324,10 +324,9 @@ fn paint(scene: &Scene, width: u32, height: u32, scale: f32) -> Painted {
             }
         }
         Kind::Gradient => {}
-        Kind::Picture(source) => match picture::load(source, width, height) {
+        Kind::Picture(source) => match picture::load(source, width, height, moving) {
             picture::Loaded::Still(sheet) => still = sheet,
-            picture::Loaded::Frames(sheets, ends) if moving => parts.push((sheets, Motion::Frames(ends))),
-            picture::Loaded::Frames(sheets, _) => still = sheets.into_iter().next().unwrap_or(still),
+            picture::Loaded::Frames(sheets, ends) => parts.push((sheets, Motion::Frames(ends))),
             picture::Loaded::Nothing => {}
         },
     }

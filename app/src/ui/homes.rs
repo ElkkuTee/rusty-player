@@ -405,6 +405,8 @@ impl Shell {
         const GAP: f32 = 12.;
         let hand = hand::now();
         let playing = hand.song == hand::Song::Block;
+        // On its side the phone already shows the song next to the page.
+        let beside = hand.song == hand::Song::Side;
         let room = self.main_w - 2. * super::room::page_x();
         let half = ((room - GAP) / 2.).floor();
         let (order, dj, home, lib, signed_in) = {
@@ -414,7 +416,7 @@ impl Shell {
         let mut all = self.block_list(cx);
         // The first four are always the same places. The last one is DJ X, or a list that was played not long ago.
         let shown = [0, 1, 2, 3, if dj { 7 } else { 4 }];
-        let mut places: Vec<(usize, u8)> = order.iter().enumerate().map(|(at, &what)| (at, what)).filter(|(_, what)| shown.contains(&usize::from(*what)) && (*what == 0 || all[usize::from(*what)].is_some())).collect();
+        let mut places: Vec<(usize, u8)> = order.iter().enumerate().map(|(at, &what)| (at, what)).filter(|(_, what)| shown.contains(&usize::from(*what)) && if *what == 0 { !beside } else { all[usize::from(*what)].is_some() }).collect();
         let song = places.iter().position(|(_, what)| *what == 0);
         if let Some(i) = song.filter(|i| i % 2 == 1) {
             // Half a row would stay empty before it.

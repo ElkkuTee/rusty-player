@@ -47,7 +47,7 @@ fn android_main(app: android_activity::AndroidApp) {
         log::error!("no platform");
         return;
     };
-    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine::start(gpui::Application::with_platform(platform.into_rc()))));
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::start(gpui::Application::with_platform(platform.into_rc()))));
     let _ = tell_java!(PLAYBACK, "quit", "()V", |_env| []);
     let _ = tell_java!(SIGN_IN, "quit", "()V", |_env| []);
     // Neither gpui nor its platform can start twice in one process, but Android would reuse it for the next opening.
@@ -292,12 +292,7 @@ extern "C" fn Java_io_github_elkkutee_rustyplayer_Playback_nativeAction(_: *mut 
         4 => Command::Seek { position_ms: value.max(0) as u64 },
         _ => return,
     };
-    if engine::web_player::pressed(&command) {
-        return;
-    }
-    if let Some(on) = PRESSED.get() {
-        on(command);
-    }
+    engine::phone::pressed(command);
 }
 
 fn start_web_player(name: &str) {
