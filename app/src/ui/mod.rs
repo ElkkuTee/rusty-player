@@ -250,7 +250,7 @@ fn image_format(bytes: &[u8]) -> ImageFormat {
 
 impl Model {
     pub fn new(requests: async_channel::Sender<Request>) -> Self {
-        let prefs = engine::store::Prefs::load();
+        let prefs = engine::store::Prefs::open();
         engine::files::player::fade(prefs.fade_seconds);
         Self {
             playback: Playback::default(),

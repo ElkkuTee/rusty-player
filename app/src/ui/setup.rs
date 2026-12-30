@@ -388,7 +388,7 @@ impl Model {
         if self.prefs.start_with_windows {
             engine::system::set(false);
         }
-        Prefs::default().save();
+        Prefs::forget();
         engine::look::forget_picture();
         let mut fresh = Self::new(self.requests.clone());
         fresh.prefs = Prefs::default();

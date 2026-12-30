@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -97,11 +97,37 @@ fn path() -> Option<PathBuf> {
     crate::system::app_dir().map(|d| d.join(crate::system::PREFS_FILE))
 }
 
+/// The settings as they were when the app opened last, and as version 2 left them.
+const COPY: &str = "copy";
+const BEFORE: &str = "before-3";
+
+fn whole(path: &Path) -> Option<serde_json::Value> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok().filter(serde_json::Value::is_object)
+}
+
+/// A broken file is replaced by the copy. Without a file the person is new, or wanted to begin again.
+fn read(path: &Path) -> Option<serde_json::Value> {
+    whole(path).or_else(|| path.exists().then(|| whole(&path.with_extension(COPY))).flatten())
+}
+
+fn keep_copy(path: &Path) {
+    if whole(path).is_some() {
+        let _ = std::fs::copy(path, path.with_extension(COPY));
+    }
+}
+
+fn drop_copies(path: &Path) {
+    for copy in [COPY, BEFORE] {
+        let _ = std::fs::remove_file(path.with_extension(copy));
+    }
+}
+
 /// Changes the settings of an older version so that the person finds the app as they left it. False when there is nothing to change.
 fn renew(saved: &mut serde_json::Value) -> bool {
     use crate::look::{Backdrop, Layout, MiniStyle};
     use serde_json::json;
     let Some(all) = saved.as_object_mut() else { return false };
+    let had_mini = all.get("overlay").is_some_and(|on| on == true) || all.get("overlay_at").is_some_and(|at| !at.is_null());
     let look = all.entry("look").or_insert_with(|| serde_json::json!({}));
     let Some(look) = look.as_object_mut() else { return false };
     if look.contains_key("layout") {
@@ -125,6 +151,10 @@ fn renew(saved: &mut serde_json::Value) -> bool {
         if mini.get("style").is_none_or(|s| s != "Slim") {
             mini.insert("style".into(), json!(style));
         }
+        // It never made room for a game, so whoever used it still finds it there.
+        if had_mini {
+            mini.insert("over_games".into(), json!(true));
+        }
     }
     true
 }
@@ -132,14 +162,31 @@ fn renew(saved: &mut serde_json::Value) -> bool {
 impl Prefs {
     pub fn load() -> Self {
         let Some(path) = path() else { return Self::default() };
-        let Some(mut saved) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()) else { return Self::default() };
+        let Some(mut saved) = read(&path) else { return Self::default() };
         let old = renew(&mut saved);
         let prefs = keep_known::<Self>(saved);
         if old {
-            let _ = std::fs::copy(&path, path.with_extension("before-3"));
+            let _ = std::fs::copy(&path, path.with_extension(BEFORE));
             prefs.save();
         }
         prefs
+    }
+
+    /// For the start of the app: also keeps a copy, in case the file breaks later.
+    pub fn open() -> Self {
+        let prefs = Self::load();
+        if let Some(path) = path() {
+            keep_copy(&path);
+        }
+        prefs
+    }
+
+    /// Nothing of the person stays, not in the copies either.
+    pub fn forget() {
+        Self::default().save();
+        if let Some(path) = path() {
+            drop_copies(&path);
+        }
     }
 
     /// The block in each place. Something odd in the file puts them back in order.
@@ -316,6 +363,31 @@ mod tests {
         assert_eq!(now(r#"{"mini":{"style":"Slim"}}"#).mini.style, MiniStyle::Slim);
         let old = now(r#"{"overlay":true}"#).mini;
         assert_eq!((old.style, old.volume, old.like), (MiniStyle::Card, true, false), "a file from before the shapes");
+        assert!(p.mini.over_games && old.over_games, "it stays on top of games for those who used it");
+        assert!(!now(r#"{"overlay":false,"overlay_at":null}"#).mini.over_games && !Prefs::default().mini.over_games);
+    }
+
+    #[test]
+    fn a_broken_file_is_replaced_by_the_copy() {
+        let dir = std::env::temp_dir().join(format!("rusty-player-prefs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prefs.json");
+        let files = || std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(read(&path), None, "a new person");
+        std::fs::write(&path, r#"{"pins":["x"]}"#).unwrap();
+        keep_copy(&path);
+        let mine = read(&path);
+        assert!(mine.is_some());
+        for broken in ["", "\0\0\0", r#"{"pins":["#, "7"] {
+            std::fs::write(&path, broken).unwrap();
+            keep_copy(&path);
+            assert_eq!(read(&path), mine, "{broken:?} never gets into the copy");
+        }
+        std::fs::write(path.with_extension(BEFORE), "{}").unwrap();
+        assert_eq!(files(), 3);
+        drop_copies(&path);
+        assert_eq!((files(), read(&path)), (1, None));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
