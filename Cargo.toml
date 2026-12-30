@@ -28,7 +28,67 @@ rand = "0.9"
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
 windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
+# Windows checks the whole program each time it opens, so a smaller one opens sooner.
 [profile.release]
+opt-level = "s"
 lto = "thin"
-codegen-units = 4
+codegen-units = 1
 strip = true
+
+# The libraries that draw, read pictures and play files stay as fast as they can be.
+[profile.release.package."gpui"]
+opt-level = 3
+[profile.release.package."gpui_platform_windows"]
+opt-level = 3
+[profile.release.package."gpui_refineable"]
+opt-level = 3
+[profile.release.package."gpui_renderer_d3d11"]
+opt-level = 3
+[profile.release.package."gpui_scheduler"]
+opt-level = 3
+[profile.release.package."gpui_sum_tree"]
+opt-level = 3
+[profile.release.package."taffy"]
+opt-level = 3
+[profile.release.package."lyon_path"]
+opt-level = 3
+[profile.release.package."lyon_geom"]
+opt-level = 3
+[profile.release.package."image"]
+opt-level = 3
+[profile.release.package."image-webp"]
+opt-level = 3
+[profile.release.package."png"]
+opt-level = 3
+[profile.release.package."gif"]
+opt-level = 3
+[profile.release.package."weezl"]
+opt-level = 3
+[profile.release.package."fdeflate"]
+opt-level = 3
+[profile.release.package."zune-jpeg"]
+opt-level = 3
+[profile.release.package."resvg"]
+opt-level = 3
+[profile.release.package."tiny-skia"]
+opt-level = 3
+[profile.release.package."swash"]
+opt-level = 3
+[profile.release.package."rodio"]
+opt-level = 3
+[profile.release.package."cpal"]
+opt-level = 3
+[profile.release.package."symphonia-core"]
+opt-level = 3
+[profile.release.package."symphonia-bundle-flac"]
+opt-level = 3
+[profile.release.package."symphonia-bundle-mp3"]
+opt-level = 3
+[profile.release.package."symphonia-codec-aac"]
+opt-level = 3
+[profile.release.package."symphonia-codec-vorbis"]
+opt-level = 3
+[profile.release.package."miniz_oxide@0.8.9"]
+opt-level = 3
+[profile.release.package."miniz_oxide@0.9.1"]
+opt-level = 3
